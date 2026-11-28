@@ -24,8 +24,11 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 campbell_sci_new = [
-  "Configs/Logdefs/*.logdef",
   "Configs/Menudefs/*.menudef",
   "Configs/Helpdefs/*.helpdef",
   "Configs/Helpdefs/Meettoren.jpg",
+  "Configs/Langdefs/*.langdef",
+  "Configs/Functiedefs/Functies.funcdef",
+  "Configs/Functiedefs/Functieoverzicht.def",
+  "Configs/ConstDefs/*.constdef",
 ]

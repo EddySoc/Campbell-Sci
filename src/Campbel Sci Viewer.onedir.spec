@@ -55,10 +55,33 @@ config_source = project_dir / 'Configs'
 config_target = Path(coll.name) / 'Configs'
 if not config_source.is_dir():
     raise FileNotFoundError(f'Configuration directory not found: {config_source}')
-for source in config_source.rglob('*'):
-    destination = config_target / source.relative_to(config_source)
-    if source.is_dir():
-        destination.mkdir(parents=True, exist_ok=True)
-    elif source.parent.name in {'Langdefs', 'Helpdefs'} or not destination.exists():
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, destination)
+config_directories = ('Menudefs', 'Helpdefs', 'Langdefs')
+config_files = (
+    Path('Functiedefs') / 'Functies.funcdef',
+    Path('Functiedefs') / 'Functieoverzicht.def',
+    Path('ConstDefs') / 'General.constdef',
+)
+empty_config_directories = ('ChtDefs', 'CalcDefs', 'Pivotdefs', 'PivotCalcDefs', 'StationDefs')
+
+for directory in config_directories:
+    source_directory = config_source / directory
+    if not source_directory.is_dir():
+        raise FileNotFoundError(f'Configuration directory not found: {source_directory}')
+    for source in source_directory.rglob('*'):
+        destination = config_target / source.relative_to(config_source)
+        if source.is_dir():
+            destination.mkdir(parents=True, exist_ok=True)
+        else:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+
+for relative in config_files:
+    source = config_source / relative
+    if not source.is_file():
+        raise FileNotFoundError(f'Configuration file not found: {source}')
+    destination = config_target / relative
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, destination)
+
+for directory in empty_config_directories:
+    (config_target / directory).mkdir(parents=True, exist_ok=True)

@@ -56,6 +56,69 @@ class ScatterTrendTests(unittest.TestCase):
         self.assertEqual(len(axes.get_lines()), 0)
         self.assertEqual(len(axes.texts), 0)
 
+    def test_scatter_uses_first_available_column_not_first_nonempty_value(self) -> None:
+        data = pd.DataFrame({"x_old": [1, 2], "x_new": [10, 20],
+                             "y_old": [np.nan, 4], "y_new": [3, 5]})
+        headers = viewer._header_lookup(data)
+        spec = {"columns": ["missing|y_old|y_new", "x_old|x_new"]}
+        axes = Figure().add_subplot()
+        self.app._draw_scatter(axes, spec, headers, data)
+        self.assertEqual(axes.collections[0].get_offsets().tolist(), [[2, 4]])
+        self.assertEqual((axes.get_ylabel(), axes.get_xlabel()), ("y_old", "x_old"))
+
+        data = data.drop(columns=["x_old", "y_old"])
+        axes = Figure().add_subplot()
+        self.app._draw_scatter(axes, spec, viewer._header_lookup(data), data)
+        self.assertEqual(axes.collections[0].get_offsets().tolist(), [[10, 3], [20, 5]])
+        self.assertEqual((axes.get_ylabel(), axes.get_xlabel()), ("y_new", "x_new"))
+        with self.assertRaisesRegex(ValueError, "missing.*y_old.*y_new"):
+            self.app._draw_scatter(Figure().add_subplot(), spec, {"X_NEW": "x_new"}, data)
+
+    def test_removed_scatter_columns_can_fall_back_on_either_axis(self) -> None:
+        self.app.removed_columns = {"old_y", "old_x"}
+        spec = {"type": "scatter", "columns": ["old_y|new_y", "old_x|new_x"]}
+        self.assertEqual(self.app._without_removed_columns([spec])[0]["columns"], ["new_y", "new_x"])
+        self.app.removed_columns.add("new_y")
+        self.assertEqual(self.app._without_removed_columns([spec]), [])
+
+    def test_alternative_can_resolve_to_pivot_column(self) -> None:
+        data = pd.DataFrame({"time": ["2025-01-01", "2025-01-02"], "x": [1, 2]})
+        self.app.pivot_columns = {"daily": "day"}
+        self.app.pivot_frames = {"day": pd.DataFrame({"time": ["2025-01-01", "2025-01-02"], "daily": [3, 4]})}
+        axes = Figure().add_subplot()
+        self.app._draw_scatter(axes, {"columns": ["old|daily", "x"]},
+                               {"DAILY": "daily", "X": "x"}, data)
+        self.assertEqual(axes.collections[0].get_offsets().tolist(), [[1, 3], [2, 4]])
+
+    def test_editor_adds_and_edits_scatter_names_and_saves_them(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "TEST.chtdef"
+            path.write_text("Chart;scatter;y,x;;;0.0;\n", encoding="utf-8")
+            root = tk.Tk()
+            try:
+                editor = LogdefEditor(root, ["time", "y", "x", "y_new"], "TEST", Path(directory))
+                editor.selected.selection_set(0)
+                index = list(editor.available.get(0, "end")).index("y_new")
+                editor.available.selection_set(index)
+                editor._add_scatter_alternatives()
+                self.assertEqual(editor.selected.get(0), "y|y_new")
+                with patch("logdef_editor.simpledialog.askstring", return_value="y, y_old, y_new"):
+                    editor._edit_scatter_alternatives()
+                self.assertEqual(editor.selected.get(0), "y|y_old|y_new")
+                with patch("logdef_editor.simpledialog.askstring", return_value="y,,new"), \
+                     patch("logdef_editor.messagebox.showwarning") as warning:
+                    editor._edit_scatter_alternatives()
+                warning.assert_called_once()
+                self.assertEqual(editor.selected.get(0), "y|y_old|y_new")
+                editor._save()
+                self.assertEqual(load_chart_config("TEST", Path(directory))[0]["columns"],
+                                 ["y|y_old|y_new", "x"])
+                editor = LogdefEditor(root, ["time", "y", "x"], "TEST", Path(directory))
+                self.assertEqual(list(editor.selected.get(0, "end")), ["y|y_old|y_new", "x"])
+            finally:
+                root.update_idletasks()
+                root.destroy()
+
     def test_autoscale_includes_scatter_points_not_only_trend(self) -> None:
         axes = self.draw([1, 2, 3], [0, 10, 0])
         axes.set_xlim(0.5, 3.5)
@@ -86,6 +149,35 @@ class ScatterTrendTests(unittest.TestCase):
                 editor._update_hint()
                 self.assertNotIn("disabled", editor.secondary_button.state())
                 self.assertIn("disabled", editor.trend_button.state())
+            finally:
+                root.update_idletasks()
+                root.destroy()
+
+    def test_column_color_double_click_and_automatic_color_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "TEST.chtdef"
+            root = tk.Tk()
+            try:
+                editor = LogdefEditor(root, ["time", "y"], "TEST", Path(directory))
+                editor.selected.insert("end", "y@secondary")
+                root.update()
+                _, y, _, height = editor.selected.bbox(0)
+                self.assertTrue(editor.selected.bind("<Double-Button-1>"))
+                with patch("logdef_editor.colorchooser.askcolor", return_value=(None, "#123456")) as askcolor:
+                    editor._choose_selected_column_color(SimpleNamespace(y=y + height // 2))
+                    root.update()
+                askcolor.assert_called_once()
+                self.assertEqual(editor.selected.get(0), "y@secondary@color=#123456")
+                with patch("logdef_editor.filedialog.asksaveasfilename", return_value=str(path)):
+                    editor._save()
+                loaded = load_chart_config("TEST", Path(directory))
+                self.assertEqual(loaded[0]["columns"], ["time", "y@secondary@color=#123456"])
+
+                editor = LogdefEditor(root, ["time", "y"], "TEST", Path(directory))
+                self.assertEqual(editor.selected.get(0), "y@secondary@color=#123456")
+                editor.selected.selection_set(0)
+                editor._use_automatic_column_color()
+                self.assertEqual(editor.selected.get(0), "y@secondary")
             finally:
                 root.update_idletasks()
                 root.destroy()

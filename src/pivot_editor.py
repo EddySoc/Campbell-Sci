@@ -7,7 +7,9 @@ from typing import Callable
 
 import pandas as pd
 
+from column_sort import ColumnComboSort
 from i18n import t
+from listbox_selection import replace_item, select_item, update_buttons
 from pivots import AGGREGATIONS, PERIODS, calculate_pivots, load_pivots, save_pivots
 
 
@@ -28,13 +30,18 @@ class PivotEditor(tk.Toplevel):
         self.default_names: set[str] = set()
         left = ttk.Frame(self, padding=8)
         left.pack(side="left", fill="y")
-        self.listbox = tk.Listbox(left, exportselection=False, width=28)
+        self.listbox = tk.Listbox(left, exportselection=False, selectmode="extended", width=28)
         self.listbox.pack(fill="both", expand=True)
         self.listbox.bind("<<ListboxSelect>>", self._select)
         ttk.Button(left, text=t("button.add"), command=self._add).pack(fill="x")
-        ttk.Button(left, text=t("button.remove"), command=self._remove).pack(fill="x")
-        ttk.Button(left, text=t("button.up"), command=lambda: self._move(-1)).pack(fill="x")
-        ttk.Button(left, text=t("button.down"), command=lambda: self._move(1)).pack(fill="x")
+        self.remove_button = ttk.Button(left, text=t("button.remove"), command=self._remove)
+        self.remove_button.pack(fill="x")
+        self.move_buttons = [
+            ttk.Button(left, text=t("button.up"), command=lambda: self._move(-1)),
+            ttk.Button(left, text=t("button.down"), command=lambda: self._move(1)),
+        ]
+        for button in self.move_buttons:
+            button.pack(fill="x")
         form = ttk.Frame(self, padding=12)
         form.pack(side="left", fill="both", expand=True)
         self.name = tk.StringVar()
@@ -44,9 +51,10 @@ class PivotEditor(tk.Toplevel):
         self.period_labels = [t(f"pivot.period.{value}") for value in PERIODS]
         self.aggregation_labels = [t(f"pivot.aggregation.{value}") for value in AGGREGATIONS]
         self.name_entry = ttk.Entry(form, textvariable=self.name)
+        column_choice = ttk.Combobox(form, textvariable=self.column, values=list(data.columns[1:]), state="readonly")
         rows = [
             (t("pivot.name"), self.name_entry),
-            (t("pivot.source"), ttk.Combobox(form, textvariable=self.column, values=list(data.columns[1:]), state="readonly")),
+            (t("pivot.source"), column_choice),
             (t("pivot.interval"), ttk.Combobox(form, textvariable=self.period, values=self.period_labels, state="readonly")),
             (t("pivot.function"), ttk.Combobox(form, textvariable=self.aggregation, values=self.aggregation_labels, state="readonly")),
         ]
@@ -54,6 +62,8 @@ class PivotEditor(tk.Toplevel):
         for index, (label, widget) in enumerate(rows):
             ttk.Label(form, text=label).grid(row=index, column=0, sticky="w", pady=5)
             widget.grid(row=index, column=1, sticky="ew", padx=8, pady=5)
+        self.column_sort = ColumnComboSort(form, column_choice, [str(column) for column in data.columns[1:]])
+        self.column_sort.button.grid(row=1, column=2, sticky="w")
         form.columnconfigure(1, weight=1)
         ttk.Label(form, text=t("pivot.hint"), wraplength=480).grid(row=4, column=0, columnspan=2, sticky="w", pady=12)
         ttk.Button(form, text=t("formula.save_apply"), command=self._save).grid(row=5, column=1, sticky="e")
@@ -72,8 +82,7 @@ class PivotEditor(tk.Toplevel):
             "period": PERIODS[self.period_labels.index(self.period.get())],
             "aggregation": AGGREGATIONS[self.aggregation_labels.index(self.aggregation.get())],
         }
-        self.listbox.delete(self.current)
-        self.listbox.insert(self.current, self.name.get().strip() or t("pivot.unnamed", number=self.current + 1))
+        replace_item(self.listbox, self.current, self.name.get().strip() or t("pivot.unnamed", number=self.current + 1))
 
     def _load(self, index: int) -> None:
         self.current = index
@@ -82,14 +91,16 @@ class PivotEditor(tk.Toplevel):
         self.column.set(item["column"])
         self.period.set(self.period_labels[PERIODS.index(item["period"])])
         self.aggregation.set(self.aggregation_labels[AGGREGATIONS.index(item["aggregation"])])
-        self.listbox.selection_clear(0, "end")
-        self.listbox.selection_set(index)
+        select_item(self.listbox, index)
+        update_buttons(self.listbox, self.remove_button, self.move_buttons)
 
     def _select(self, _event: object) -> None:
         selected = self.listbox.curselection()
-        if selected and selected[0] != self.current:
+        if len(selected) == 1 and selected[0] != self.current:
             self._commit()
             self._load(selected[0])
+        else:
+            update_buttons(self.listbox, self.remove_button, self.move_buttons)
 
     def _add(self) -> None:
         self._commit()
@@ -107,18 +118,22 @@ class PivotEditor(tk.Toplevel):
         self.name_entry.icursor("end")
 
     def _remove(self) -> None:
-        if self.current is None:
+        selection = self.listbox.curselection()
+        if not selection:
             return
-        index = self.current
-        del self.definitions[index]
-        self.new_indices = {i if i < index else i - 1 for i in self.new_indices if i != index}
-        self.listbox.delete(index)
+        self._commit()
+        for index in reversed(selection):
+            del self.definitions[index]
+            self.new_indices = {i if i < index else i - 1 for i in self.new_indices if i != index}
+            self.listbox.delete(index)
         self.current = None
         if self.definitions:
-            self._load(min(index, len(self.definitions) - 1))
+            self._load(min(selection[0], len(self.definitions) - 1))
+        else:
+            self._add()
 
     def _move(self, step: int) -> None:
-        if self.current is None:
+        if self.current is None or self.listbox.curselection() != (self.current,):
             return
         self._commit()
         current = self.current

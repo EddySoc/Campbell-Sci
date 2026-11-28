@@ -24,23 +24,45 @@ class FormulaError(ValueError):
 
 def formula_candidates(logger: str, location: str | None, config_dir: str | Path) -> list[Path]:
     base = Path(config_dir)
-    candidates = []
+    names = []
     if location:
-        candidates.append(base / f"{logger.upper()}_{location.upper()}.formuladef")
-    candidates.append(base / f"{logger.upper()}.formuladef")
+        names.append(f"{logger.upper()}_{location.upper()}")
+    names.append(logger.upper())
     if logger.upper() == "BRAS":
-        candidates.append(base / "BM.formuladef")
-    return candidates
+        names.append("BM")
+    return [
+        base / f"{name}{extension}"
+        for name in names
+        for extension in (".calcdef", ".caldef", ".formuladef")
+    ]
 
 
 def formula_path(logger: str, location: str | None, config_dir: str | Path) -> Path:
-    """Pad waarnaar wordt opgeslagen: bestaand bestand, anders de meest specifieke naam."""
+    """Nieuw opslagpad: bestaand .calcdef-bestand, anders de meest specifieke naam."""
     candidates = formula_candidates(logger, location, config_dir)
-    return next((path for path in candidates if path.is_file()), candidates[0])
+    for path in candidates:
+        if path.is_file():
+            return path if path.suffix == ".calcdef" else path.with_suffix(".calcdef")
+    return next(path for path in candidates if path.suffix == ".calcdef")
+
+
+def formula_source_path(logger: str, location: str | None, config_dir: str | Path) -> Path:
+    candidates = formula_candidates(logger, location, config_dir)
+    return next((path for path in candidates if path.is_file()), formula_path(logger, location, config_dir))
 
 
 def load_formulas(logger: str, location: str | None, config_dir: str | Path) -> list[dict[str, str]]:
-    path = formula_path(logger, location, config_dir)
+    return load_formulas_file(formula_source_path(logger, location, config_dir))
+
+
+def load_formulas_file(path: Path) -> list[dict[str, str]]:
+    path = Path(path)
+    if not path.is_file() and path.suffix.casefold() == ".calcdef":
+        for extension in (".caldef", ".formuladef"):
+            legacy_path = path.with_suffix(extension)
+            if legacy_path.is_file():
+                path = legacy_path
+                break
     if not path.is_file():
         return []
     formulas = []
@@ -150,6 +172,7 @@ FUNCTION_HELP = {
     "UUR": "UUR() - tijdstip van de rij als decimaal uur (0-24)",
     "SUNUP": "SUNUP(breedte; lengte; utc-verschil) - zonsopkomst in decimaal uur (ZONOP)",
     "SUNDOWN": "SUNDOWN(breedte; lengte; utc-verschil) - zonsondergang in decimaal uur (ZONONDER)",
+    "ETO_FAO56": "ETO_FAO56(T; RV; wind; nettostraling; bodemwarmte; windhoogte; hoogte) - ETo in mm/s",
 }
 
 def function_help() -> dict[str, str]:
@@ -160,8 +183,7 @@ _MACRO_HEAD = re.compile(r"^([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?\s*(?:@\s*([^@=]+))
 MAX_CALL_DEPTH = 20
 
 FUNCDEF_HEADER = (
-    "# Eigen functies en constanten (worden voor alle loggers geladen)\n"
-    "# Constante:  NAAM @ Groep = waarde of formule\n"
+    "# Eigen functies (worden voor alle loggers geladen)\n"
     "# Functie:    NAAM(param1; param2) @ Groep = formule   (parameters als [param1] of param1)\n"
 )
 
@@ -211,7 +233,11 @@ def load_funcdefs(directory: str | Path) -> dict[str, dict[str, Any]]:
     base = Path(directory)
     if base.is_dir():
         for path in sorted(base.glob("*.funcdef")):
-            macros.update(parse_funcdefs(path.read_text(encoding="utf-8"), path.name))
+            parsed = parse_funcdefs(path.read_text(encoding="utf-8"), path.name)
+            for macro in parsed.values():
+                if macro["params"] is None:
+                    raise ValueError(t("funcdef.functions_only", name=macro["name"], source=path.name))
+            macros.update(parsed)
     return macros
 
 
@@ -371,6 +397,41 @@ class _Evaluator:
     def _rolling(self, value: Any, window: Any) -> pd.Series:
         return self.series(value).astype(float).rolling(max(1, int(window)), min_periods=1).mean()
 
+    def _eto_fao56(
+        self, temperature: Any, humidity: Any, wind: Any, net_radiation: Any,
+        soil_heat: Any, wind_height: Any, altitude: Any,
+    ) -> pd.Series:
+        values = [self.series(value).astype(float) for value in (
+            temperature, humidity, wind, net_radiation, soil_heat, wind_height, altitude
+        )]
+        temp, rh, speed, radiation, heat, height, elevation = values
+        for value in values:
+            if ((~np.isfinite(value)) & value.notna()).any():
+                raise FormulaError(t("ferr.eto_nonfinite"))
+        if (temp.dropna() <= -237.3).any():
+            raise FormulaError(t("ferr.eto_temperature"))
+        if ((rh.dropna() < 0) | (rh.dropna() > 100)).any():
+            raise FormulaError(t("ferr.eto_humidity"))
+        if (speed.dropna() < 0).any():
+            raise FormulaError(t("ferr.eto_wind"))
+        if (height.dropna() <= (5.42 + np.e) / 67.8).any():
+            raise FormulaError(t("ferr.eto_height"))
+        if (elevation.dropna() >= 293 / 0.0065).any():
+            raise FormulaError(t("ferr.eto_altitude"))
+        saturation = 0.6108 * np.exp(17.27 * temp / (temp + 237.3))
+        slope = 4098 * saturation / (temp + 237.3) ** 2
+        pressure = 101.3 * ((293 - 0.0065 * elevation) / 293) ** 5.26
+        gamma = 0.000665 * pressure
+        wind2 = speed * 4.87 / np.log(67.8 * height - 5.42)
+        deficit = saturation * (1 - rh / 100)
+        hourly = (0.408 * slope * (radiation - heat) * 0.0036
+                  + gamma * 37 / (temp + 273) * wind2 * deficit) / (slope + gamma * (1 + 0.34 * wind2))
+        result = hourly / 3600
+        complete = pd.concat(values, axis=1).notna().all(axis=1)
+        if ((~np.isfinite(result)) & complete).any():
+            raise FormulaError(t("ferr.eto_calculation"))
+        return result
+
     def _build_functions(self) -> dict[str, Callable[..., Any]]:
         functions: dict[str, Callable[..., Any]] = {
             "SUM": self._across("sum"), "MIN": self._across("min"),
@@ -391,6 +452,7 @@ class _Evaluator:
             "CUMULATIVE_INTEGRAL": self._integral, "INTEGRAL_DEVIATION": self._integral_deviation,
             "SUNUP": lambda *args: self._sun(True, *args),
             "SUNDOWN": lambda *args: self._sun(False, *args),
+            "ETO_FAO56": self._eto_fao56,
         }
         return functions
 

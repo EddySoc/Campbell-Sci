@@ -1,0 +1,11 @@
+# name;type;columns;minimum;maximum;number format;tab color
+# type=windroos: first column = wind direction; optional extra columns = concentrations (mean per direction); omit the line for loggers without a windrose.
+# tab color: hex code or a readable color name
+# line columns may end with @secondary and/or @color=#RRGGBB; no color uses automatic colors
+# optional eighth field: linear (scatter trendline); legacy chart colors are migrated to columns
+# optional ninth field: legacy line color after a scatter trendline
+# scatter: separate alternative column names for each axis with |, in preference order
+TFall;line;TIMESTAMP,T_Fall_1_Tot,T_Fall_2_Tot,T_Fall_3_Tot,Precipit_Tot@secondary;;;0.0;blue
+WaterDepht;line;TIMESTAMP,H20_Depth_Avg;;;0.0;blue
+RH;line;TIMESTAMP,R_H_02_m_Avg,R_H_24_m_Avg,R_H_40_m_Avg;;;0.0;blue
+LFWet;line;TIMESTAMP,lfWet(1),lfWet(2),lfWet(3);;;0.0;blue

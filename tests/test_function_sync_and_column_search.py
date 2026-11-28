@@ -6,7 +6,8 @@ import tkinter as tk
 from tkinter import ttk
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
@@ -16,10 +17,58 @@ from formula_editor import FormulaEditor, _add_text_search_bar
 from formulas import evaluate_formula, function_help, load_funcdefs, parse_funcdefs, save_formulas
 from function_catalog import CATALOG_NAME, FunctionEntry, FunctionGroup, load_catalog, save_catalog, sync_catalog
 from pivots import save_pivots
+from station_constants import load_station_macros, station_constants_path
 from viewer import ColumnSearch
 
 
 class FunctionSyncTests(unittest.TestCase):
+    def test_existing_catalog_window_is_focused_instead_of_reopened(self) -> None:
+        editor = FormulaEditor.__new__(FormulaEditor)
+        window = Mock()
+        window.winfo_exists.return_value = True
+        window.state.return_value = "normal"
+        editor._child_windows = {"catalog": window}
+
+        editor._edit_catalog()
+
+        window.lift.assert_called_once_with()
+        window.focus_force.assert_called_once_with()
+
+    def test_function_list_includes_macros_when_catalog_is_created(self) -> None:
+        class ListboxStub:
+            def __init__(self) -> None:
+                self.items: list[str] = []
+
+            def delete(self, *_args: object) -> None:
+                self.items.clear()
+
+            def insert(self, _index: str, item: str) -> None:
+                self.items.append(item)
+
+            def itemconfig(self, *_args: object, **_kwargs: object) -> None:
+                pass
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            (base / "Functies.funcdef").write_text(
+                "Double(x) @ Meteo = [x] * 2\n", encoding="utf-8"
+            )
+            editor = SimpleNamespace(
+                macros=load_funcdefs(base),
+                function_dir=base,
+                catalog_dir=base,
+                macros_loaded=True,
+                functions_box=ListboxStub(),
+                function_names=[],
+                catalog=None,
+            )
+
+            FormulaEditor._fill_functions(editor)
+
+            self.assertIn("Double", editor.function_names)
+            self.assertTrue(any("SUM" in item for item in editor.functions_box.items))
+            self.assertTrue((base / CATALOG_NAME).is_file())
+
     def test_text_search_next_and_previous_wrap(self) -> None:
         root = tk.Tk()
         root.withdraw()
@@ -44,12 +93,19 @@ class FunctionSyncTests(unittest.TestCase):
     def test_function_catalog_editor_saves_changes_from_formula_editor(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            save_catalog(base / CATALOG_NAME, [FunctionGroup("Meteo", "#0066cc", [])])
+            shared = base / "shared"
+            definition_set = base / "BM_HYDRO"
+            shared.mkdir()
+            definition_set.mkdir()
+            (shared / "Functies.funcdef").write_text("Double(x) = [x] * 2\n", encoding="utf-8")
+            save_catalog(definition_set / CATALOG_NAME, [
+                FunctionGroup("Meteo", "#0066cc", [FunctionEntry("Double")])
+            ])
             root = tk.Tk()
             root.withdraw()
             try:
                 editor = FormulaEditor(root, pd.DataFrame({"time": [], "value": []}), 0,
-                                       "UNIT", base, function_dir=base)
+                                       "UNIT", base, function_dir=shared, catalog_dir=definition_set)
                 editor._edit_catalog()
                 window = next(child for child in editor.winfo_children() if isinstance(child, tk.Toplevel))
                 text = next(child for child in window.winfo_children() if isinstance(child, tk.Text))
@@ -57,7 +113,8 @@ class FunctionSyncTests(unittest.TestCase):
                 text.delete("1.0", "end")
                 text.insert("1.0", content)
                 next(child for child in window.winfo_children() if isinstance(child, ttk.Button)).invoke()
-                self.assertEqual(load_catalog(base / CATALOG_NAME)[0].color, "lightblue")
+                self.assertEqual(load_catalog(definition_set / CATALOG_NAME)[0].color, "lightblue")
+                self.assertFalse((shared / CATALOG_NAME).exists())
             finally:
                 root.destroy()
 
@@ -138,7 +195,13 @@ class FunctionSyncTests(unittest.TestCase):
                                ("SUNDOWN(52; 4; 1)", "ZONONDER(52; 4; 1)")):
             with self.subTest(english=english):
                 pd.testing.assert_series_equal(evaluate_formula(english, data, 0), evaluate_formula(dutch, data, 0))
-        macros = load_funcdefs(Path(__file__).resolve().parents[1] / "src" / "Configs" / "Functiedefs")
+        configs = Path(__file__).resolve().parents[1] / "src" / "Configs"
+        macros, _fallbacks = load_station_macros(
+            configs / "Functiedefs",
+            station_constants_path("BM", None, configs / "StationDefs"),
+            configs / "ConstDefs" / "General.constdef",
+            configs / "StationDefs" / "Defaults.stationdefault",
+        )
         self.assertEqual(evaluate_formula("SunInterval([radiation])", data, 0, macros).tolist(), [0.5, 0, 0.5])
         self.assertTrue(evaluate_formula("DAYLENGTH()", data, 0, macros).between(0, 24).all())
         for name in ("STEP", "STAP", "SUNUP", "ZONOP", "SUNDOWN", "ZONONDER"):
@@ -192,7 +255,12 @@ class ColumnSearchTests(unittest.TestCase):
         data.attrs["header_row_count"] = 0
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            save_formulas(base / "calc" / "UNIT.formuladef", [
+            charts = base / "charts"
+            charts.mkdir()
+            (charts / "UNIT.chtdef").write_text(
+                "Reference;line;time,C0;;;0.0;\n", encoding="utf-8",
+            )
+            save_formulas(base / "calc" / "UNIT.calcdef", [
                 {"name": f"F{i}", "expression": f"[C{i}] * 2"} for i in range(10)
             ])
             save_pivots(base / "UNIT.pivotdef", [
@@ -200,10 +268,12 @@ class ColumnSearchTests(unittest.TestCase):
                 for i in range(10)
             ] + [{"name": "Weekly", "column": "C0", "period": "week", "aggregation": "mean"}])
             with patch.object(viewer, "PIVOT_DIR", base), \
+                    patch.object(viewer, "LOGDEF_DIR", charts), \
+                    patch.object(viewer, "get_definition_set", return_value=None), \
                     patch.object(viewer, "PIVOT_FORMULA_DIR", base / "pivot_formulas"), \
                     patch.object(viewer, "FORMULA_DIR", base / "calc"), \
                     patch.object(viewer, "FUNCTION_DIR", base / "functions"), \
-                    patch.object(viewer, "load_chart_config", return_value=[]), \
+                    patch.object(viewer, "load_chart_config_file", return_value=[]), \
                     patch.object(viewer, "_fallback_charts", return_value=[]), \
                     patch.object(viewer.CampbellViewer, "_configure_window", lambda self: self.root.geometry("700x400")), \
                     patch.object(viewer.CampbellViewer, "_apply_window_icon", lambda self: None), \

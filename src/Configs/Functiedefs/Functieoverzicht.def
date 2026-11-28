@@ -189,18 +189,6 @@
           "visible": true
         },
         {
-          "name": "LAT",
-          "visible": true
-        },
-        {
-          "name": "LON",
-          "visible": true
-        },
-        {
-          "name": "UTC",
-          "visible": true
-        },
-        {
           "name": "ZonInterval",
           "visible": true
         },
@@ -305,7 +293,12 @@
     {
       "name": "Other",
       "color": "#555555",
-      "functions": []
+      "functions": [
+        {
+          "name": "ETO_FAO56",
+          "visible": true
+        }
+      ]
     },
     {
       "name": "Luchtkwaliteit",
@@ -336,19 +329,7 @@
           "visible": true
         },
         {
-          "name": "CO₂",
-          "visible": true
-        },
-        {
           "name": "NO",
-          "visible": true
-        },
-        {
-          "name": "NO₂",
-          "visible": true
-        },
-        {
-          "name": "O₃",
           "visible": true
         },
         {
@@ -356,7 +337,19 @@
           "visible": true
         },
         {
-          "name": "NH₃",
+          "name": "CO2",
+          "visible": true
+        },
+        {
+          "name": "NO2",
+          "visible": true
+        },
+        {
+          "name": "O3",
+          "visible": true
+        },
+        {
+          "name": "NH3",
           "visible": true
         }
       ]
@@ -393,6 +386,28 @@
         },
         {
           "name": "CoolingDegreeDays",
+          "visible": true
+        }
+      ]
+    },
+    {
+      "name": "Station",
+      "color": "#555555",
+      "functions": [
+        {
+          "name": "ELEVATION",
+          "visible": true
+        },
+        {
+          "name": "LAT",
+          "visible": true
+        },
+        {
+          "name": "LON",
+          "visible": true
+        },
+        {
+          "name": "UTC",
           "visible": true
         }
       ]

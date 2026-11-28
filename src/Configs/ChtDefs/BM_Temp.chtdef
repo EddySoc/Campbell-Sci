@@ -1,0 +1,7 @@
+# name;type;columns;minimum;maximum;number format;tab color
+# type=windroos: first column = wind direction; optional extra columns = concentrations (mean per direction); omit the line for loggers without a windrose.
+# tab color: hex code or a readable color name
+# optional eighth field: linear (scatter trendline)
+Droge Temp;line;TIMESTAMP,Temp_02_m_Avg,Temp_24_m_Avg,Temp_40_m_Avg;;;0.0;
+Cabine Temp;line;TIMESTAMP,Temp_Cab_Avg;;;0.0;
+CNR1 Temp;line;TIMESTAMP,Temp_CNR1_Avg;;;0.0;

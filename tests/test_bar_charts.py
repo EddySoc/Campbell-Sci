@@ -5,15 +5,93 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 from matplotlib.figure import Figure
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from logdef_editor import LogdefEditor, chart_to_line
-from viewer import CampbellViewer
+from i18n import t
+from logdef_editor import LogdefEditor, chart_to_line, new_chart
+from viewer import CampbellViewer, LINE_COLORS, load_chart_config_file
+
+
+class LogdefEditorSelectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import tkinter as tk
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = Path(self.directory.name) / "TEST.chtdef"
+        charts = [new_chart(index) for index in range(5)]
+        for chart, name in zip(charts, ("A", "B", "C", "D", "E")):
+            chart.update(name=name, columns=["value"])
+        self.path.write_text("\n".join(chart_to_line(chart, "time") for chart in charts) + "\n", encoding="utf-8")
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.editor = LogdefEditor(self.root, ["time", "value"], "TEST", Path(self.directory.name))
+        self.root.update()
+
+    def tearDown(self) -> None:
+        self.root.destroy()
+        self.directory.cleanup()
+
+    def click(self, index: int, state: int = 0) -> None:
+        box = self.editor.chart_list
+        x, y, width, height = box.bbox(index)
+        box.event_generate("<ButtonPress-1>", x=x + width // 2, y=y + height // 2, state=state)
+        box.event_generate("<ButtonRelease-1>", x=x + width // 2, y=y + height // 2, state=state)
+        self.root.update()
+
+    def test_remove_first_and_last_selects_nearest(self) -> None:
+        self.editor._remove_chart()
+        self.assertEqual(self.editor.name_var.get(), "B")
+        self.click(3)
+        self.editor._remove_chart()
+        self.assertEqual(self.editor.name_var.get(), "D")
+
+    def test_shift_removal_selects_next_and_saves(self) -> None:
+        self.click(0)
+        self.click(2, state=1)
+        self.assertEqual(self.editor.chart_list.curselection(), (0, 1, 2))
+        self.assertTrue(all(button.instate(["disabled"]) for button in self.editor.move_buttons))
+        self.editor._remove_chart()
+        self.assertEqual(self.editor.name_var.get(), "D")
+        self.editor._save()
+        lines = [line for line in self.path.read_text(encoding="utf-8").splitlines()
+                 if line and not line.startswith("#")]
+        self.assertEqual([line.split(";")[0] for line in lines], ["D", "E"])
+
+    def test_control_selection_preserves_unremoved_edits(self) -> None:
+        self.click(0)
+        self.editor.name_var.set("A changed")
+        self.editor.selected.insert("end", "other")
+        self.click(2, state=1)
+        self.click(0, state=4)
+        self.click(3, state=4)
+        self.click(2, state=4)
+        self.assertEqual(self.editor.chart_list.curselection(), (1, 3))
+        self.editor._remove_chart()
+        self.assertEqual([chart["name"] for chart in self.editor.charts], ["A changed", "C", "E"])
+        self.assertEqual(self.editor.charts[0]["columns"], ["value", "other"])
+        self.assertEqual(self.editor.name_var.get(), "C")
+        self.editor._save()
+        lines = [line for line in self.path.read_text(encoding="utf-8").splitlines()
+                 if line and not line.startswith("#")]
+        self.assertEqual([line.split(";")[0] for line in lines], ["A changed", "C", "E"])
+        self.assertEqual(lines[0].split(";")[2], "time,value,other")
+
+    def test_removing_selected_chart_columns_selects_nearest_remaining(self) -> None:
+        self.editor.selected.insert("end", "other", "third", "fourth")
+        self.editor.selected.selection_set(0)
+        self.editor.selected.selection_set(2)
+        self.editor._unassign()
+        self.assertEqual(self.editor.selected.get(0, "end"), ("other", "fourth"))
+        self.assertEqual(self.editor.selected.curselection(), (0,))
+        self.editor.selected.selection_clear(0, "end")
+        self.editor.selected.selection_set(0, "end")
+        self.editor._unassign()
+        self.assertEqual(self.editor.selected.size(), 0)
 
 
 class BarChartTests(unittest.TestCase):
@@ -24,6 +102,7 @@ class BarChartTests(unittest.TestCase):
                                   "mean": [1, 4], "high": [5, 6]})
         self.app.pivot_columns = {}
         self.app.pivot_frames = {}
+        self.app.header_row_count = 0
         self.headers = {name.upper(): name for name in self.data.columns}
         self.spec = {"type": "bar_range", "columns": ["time", "low", "mean", "high"],
                      "minimum": None, "maximum": None}
@@ -41,6 +120,89 @@ class BarChartTests(unittest.TestCase):
         self.assertEqual(list(zero.get_ydata()), [0, 0])
         self.assertGreater(zero.get_zorder(), axes.patches[0].get_zorder())
         self.assertLess(axes.get_ylim()[0], -3)
+
+    def test_per_column_line_colors_and_automatic_fallback(self) -> None:
+        spec = {
+            "type": "line",
+            "columns": ["time", "low@color=#123456", "mean@secondary@color=#654321"],
+            "minimum": None,
+            "maximum": None,
+        }
+        figure = Figure()
+        axes = figure.add_subplot()
+        self.app._draw_lines(figure, axes, spec, self.headers, self.data)
+        self.assertEqual(axes.lines[0].get_color(), "#123456")
+        self.assertEqual(figure.axes[1].lines[0].get_color(), "#654321")
+
+        figure = Figure()
+        axes = figure.add_subplot()
+        self.app._draw_lines(figure, axes, {
+            "type": "line", "columns": ["time", "low"],
+            "minimum": None, "maximum": None,
+        }, self.headers, self.data)
+        self.assertEqual(axes.lines[0].get_color(), LINE_COLORS[0])
+
+    def test_per_column_color_roundtrips_and_legacy_chart_color_migrates(self) -> None:
+        chart = new_chart(1)
+        chart.update(name="O3", columns=["low@color=#123456"])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "IM.chtdef"
+            path.write_text(chart_to_line(chart, "time") + "\n", encoding="utf-8")
+            loaded = load_chart_config_file(path)
+            legacy_path = Path(directory) / "LEGACY.chtdef"
+            legacy_path.write_text("Legacy;line;time,low;;;0.0;;#654321\n", encoding="utf-8")
+            legacy_loaded = load_chart_config_file(legacy_path)
+        self.assertEqual(loaded[0]["columns"], ["time", "low@color=#123456"])
+        self.assertEqual(loaded[0]["trend"], "")
+        self.assertEqual(legacy_loaded[0]["columns"], ["time", "low@color=#654321"])
+
+    def test_skipped_chart_warning_groups_definition_file_error_and_columns(self) -> None:
+        app = CampbellViewer.__new__(CampbellViewer)
+        app.no_definition_set = False
+        app.definition_path = Path("WX_GRIM.chtdef")
+        app.chart_data = pd.DataFrame({"time": ["2025-01-01"], "O3": [1]})
+        app.pivot_columns = {}
+        app.removed_columns = set()
+        app.notebook = Mock()
+        app.notebook.tabs.return_value = ()
+        app.root = Mock()
+        app.root.after.side_effect = lambda _delay, callback: callback()
+        for name in ("_clear_tabs", "_add_data_tab", "_compute_calc", "_add_data2_tab",
+                     "_compute_pivots", "_add_pivot_tab", "_refresh_tab_strip"):
+            setattr(app, name, Mock())
+        app._make_tab_image = Mock(return_value=None)
+        no_data = t("err.no_plottable_data")
+        app._draw_chart = Mock(side_effect=ValueError(no_data))
+        specs = [
+            {"name": "O3", "tab_color": "", "type": "line",
+             "columns": ["time", "O3_Avg", "O3_Std"]},
+            {"name": "NOx Avg", "tab_color": "", "type": "line",
+             "columns": ["time", "AVG_NO", "AVG_NO2"]},
+        ]
+
+        with patch("viewer.load_chart_config_file", return_value=specs), \
+             patch("viewer.ttk.Frame", return_value=Mock()), \
+             patch("viewer.messagebox.showwarning") as warning:
+            app._populate_tabs()
+
+        message = warning.call_args.args[1]
+        self.assertEqual(message.count("WX_GRIM.chtdef"), 1)
+        self.assertEqual(message.count(no_data), 1)
+        self.assertEqual(message.count("O3\n  O3_Avg, O3_Std"), 1)
+        self.assertEqual(message.count("NOx Avg\n  AVG_NO, AVG_NO2"), 1)
+        self.assertNotIn("time", message)
+
+    def test_range_chart_axis_includes_toa5_unit(self) -> None:
+        self.app.header_row_count = 2
+        data = pd.DataFrame({
+            "time": ["TS", "TS", "2025-01-01", "2025-01-02"],
+            "low": ["mm", "Min", -3, 2],
+            "mean": ["mm", "Avg", 1, 4],
+            "high": ["mm", "Max", 5, 6],
+        })
+        axes = Figure().add_subplot()
+        self.app._draw_special_bars(axes, self.spec, self.headers, data)
+        self.assertIn("[mm]", axes.get_ylabel())
 
     def test_zero_visible_after_autoscale_and_fixed_limits_preserved(self) -> None:
         axes = Figure().add_subplot()
@@ -125,7 +287,7 @@ class BarChartTests(unittest.TestCase):
         import tkinter as tk
 
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "TEST.logdef"
+            path = Path(directory) / "TEST.chtdef"
             root = tk.Tk()
             try:
                 editor = LogdefEditor(root, list(self.data.columns), "TEST", Path(directory))
@@ -201,7 +363,7 @@ class BarChartTests(unittest.TestCase):
                 self.assertTrue(editor.winfo_exists())
 
                 editor.selected.insert("end", "b_max")
-                path = Path(directory) / "TEST.logdef"
+                path = Path(directory) / "TEST.chtdef"
                 with patch("logdef_editor.filedialog.asksaveasfilename", return_value=str(path)), \
                      patch("logdef_editor.messagebox.showinfo"):
                     editor._save()

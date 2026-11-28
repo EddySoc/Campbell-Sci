@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import math
 from pathlib import Path
 import re
@@ -18,15 +19,31 @@ from matplotlib.figure import Figure
 import pandas as pd
 from PIL import Image, ImageOps, ImageTk, UnidentifiedImageError
 from tkinter import font as tkfont
-from formulas import apply_formulas, load_formulas, load_funcdefs
+from column_sort import ColumnComboSort, ColumnListSort
+from definition_sets import changed_files, snapshot_files, write_snapshot
+from definition_set_manager import DefinitionSetManager
+from function_catalog import CATALOG_NAME, load_catalog
+from formulas import apply_formulas, formula_path, load_formulas_file, load_funcdefs
 from app_config import prepare_external_configs
-from logdef_format import parse_chart_fields
+from logdef_format import (
+    migrate_legacy_line_color,
+    parse_chart_fields,
+    parse_chart_options,
+    parse_configured_column,
+)
 from pivots import PERIODS, calculate_pivots, load_pivots, period_start, pivot_path
 from i18n import available_languages, current_language, init_language, set_language as apply_language, t
-from settings import get_auto_scale_y, get_last_dir, set_auto_scale_y, set_language, set_last_dir
+from settings import (
+    get_auto_scale_y, get_definition_set, get_last_dir, load_color_rules, save_color_rules,
+    set_auto_scale_y, set_definition_set, set_language, set_last_dir, update_definition_set_paths,
+)
+from station_constants import (
+    load_shared_macros, load_station_macros, logger_defaults_source, station_constants_path, station_defaults_path,
+)
+from window_utils import focus_registered_window, register_window
 import logging
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import colorchooser, filedialog, messagebox
 
 PAGE_SIZE = 1000
 HEADER_ROWS = 2
@@ -37,13 +54,16 @@ _APP_DIR = (
     else Path(__file__).resolve().parent
 )
 CONFIGS_DIR = _APP_DIR / "Configs"
-LOGDEF_DIR = CONFIGS_DIR / "Logdefs"
+LOGDEF_DIR = CONFIGS_DIR / "ChtDefs"
 MENU_DIR = CONFIGS_DIR / "Menudefs"
-FORMULA_DIR = CONFIGS_DIR / "Formuladefs"
+FORMULA_DIR = CONFIGS_DIR / "CalcDefs"
 FUNCTION_DIR = CONFIGS_DIR / "Functiedefs"
 HELPDEF_DIR = CONFIGS_DIR / "Helpdefs"
 PIVOT_DIR = CONFIGS_DIR / "Pivotdefs"
-PIVOT_FORMULA_DIR = CONFIGS_DIR / "PivotFormuladefs"
+PIVOT_FORMULA_DIR = CONFIGS_DIR / "PivotCalcDefs"
+STATION_CONSTANTS_DIR = CONFIGS_DIR / "StationDefs"
+GENERAL_CONSTANTS_FILE = CONFIGS_DIR / "ConstDefs" / "General.constdef"
+STATION_DEFAULTS_FILE = STATION_CONSTANTS_DIR / "Defaults.stationdefault"
 HELPDEF_PATH = HELPDEF_DIR / "Campbell_Sci.helpdef"
 HELP_IMAGE_PATH = HELPDEF_DIR / "Meettoren.jpg"
 
@@ -208,14 +228,34 @@ def chart_config_path(
     config_dir: str | Path = LOGDEF_DIR,
     location: str | None = None,
 ) -> Path | None:
+    return next(
+        (candidate for candidate in _chart_config_candidates(logger, config_dir, location)
+         if candidate.is_file()),
+        None,
+    )
+
+
+def _chart_config_candidates(
+    logger: str,
+    config_dir: str | Path = LOGDEF_DIR,
+    location: str | None = None,
+) -> list[Path]:
     config_path = Path(config_dir)
-    candidates = []
+    names = []
     if location:
-        candidates.append(config_path / f"{logger.upper()}_{location.upper()}.logdef")
-    candidates.append(config_path / f"{logger.upper()}.logdef")
+        names.append(f"{logger.upper()}_{location.upper()}")
+    names.append(logger.upper())
     if logger.upper() == "BRAS":
-        candidates.append(config_path / "BM.logdef")
-    return next((candidate for candidate in candidates if candidate.is_file()), None)
+        names.append("BM")
+    candidates = []
+    seen: set[str] = set()
+    for name in names:
+        for extension in (".chtdef", ".logdef"):
+            candidate = config_path / f"{name}{extension}"
+            if candidate.name.casefold() not in seen:
+                candidates.append(candidate)
+                seen.add(candidate.name.casefold())
+    return candidates
 
 
 def load_chart_config(
@@ -226,22 +266,33 @@ def load_chart_config(
     path = chart_config_path(logger, config_dir, location)
     if path is None:
         return []
+    return load_chart_config_file(path)
+
+
+def load_chart_config_file(path: Path) -> list[dict[str, Any]]:
+    return parse_chart_config(path.read_text(encoding="utf-8"), path)
+
+
+def parse_chart_config(content: str, path: Path) -> list[dict[str, Any]]:
     charts = []
-    for line_number, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+    for line_number, raw_line in enumerate(content.splitlines(), 1):
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
         fields = parse_chart_fields(line, path.name, line_number)
         name, chart_type, columns, minimum, maximum, number_format, tab_color = fields[:7]
+        trend, line_color = parse_chart_options(fields)
+        configured_columns = [column.strip() for column in columns.split(",") if column.strip()]
+        configured_columns = migrate_legacy_line_color(chart_type, configured_columns, line_color)
         charts.append({
             "name": name,
             "type": chart_type.lower(),
-            "columns": [column.strip() for column in columns.split(",") if column.strip()],
+            "columns": configured_columns,
             "minimum": float(minimum) if minimum else None,
             "maximum": float(maximum) if maximum else None,
             "number_format": number_format or "0.0",
             "tab_color": tab_color,
-            "trend": fields[7] if len(fields) == 8 else "",
+            "trend": trend,
         })
     return charts
 
@@ -271,12 +322,26 @@ def _header_lookup(data: pd.DataFrame) -> dict[str, str]:
 
 
 def _resolve_header(headers: dict[str, str], configured: str) -> tuple[str, bool]:
-    secondary = configured.lower().endswith("@secondary")
-    name = configured[:-10].strip() if secondary else configured.strip()
+    name, secondary, _ = parse_configured_column(configured)
     column = headers.get(name.upper())
     if column is None:
         raise ValueError(t("err.column_not_in_data", name=name))
     return column, secondary
+
+
+def _resolve_scatter_header(headers: dict[str, str], configured: str) -> str:
+    configured_name, _, _ = parse_configured_column(configured)
+    if configured_name.upper() in headers:
+        return headers[configured_name.upper()]
+    names = [name.strip() for name in configured_name.split("|")]
+    if any(not name for name in names):
+        raise ValueError(t("logdef.scatter_invalid_names"))
+    for name in names:
+        lookup_name, _, _ = parse_configured_column(name)
+        column = headers.get(lookup_name.upper())
+        if column is not None:
+            return column
+    raise ValueError(t("err.column_not_in_data", name=" | ".join(names)))
 
 
 def _fallback_charts(data: pd.DataFrame) -> list[dict[str, Any]]:
@@ -297,6 +362,19 @@ def _fallback_charts(data: pd.DataFrame) -> list[dict[str, Any]]:
                 "tab_color": "",
             })
     return charts
+
+
+def _raw_charts(data: pd.DataFrame) -> list[dict[str, Any]]:
+    if len(data.columns) == 0:
+        return []
+    time_column = str(data.columns[0])
+    return [
+        {"name": str(column)[:31], "type": "line", "columns": [time_column, str(column)],
+         "minimum": None, "maximum": None, "number_format": "0.0", "tab_color": "",
+         "raw_single": True}
+        for column in data.columns[1:]
+        if str(column).strip().upper() not in {"TIMESTAMP", "TMSTAMP", "RECORD"}
+    ]
 
 
 def logger_and_location_from_filename(path: Path) -> tuple[str, str | None]:
@@ -322,6 +400,49 @@ def _x_values(series: pd.Series) -> tuple[pd.Series, bool]:
     if numbers.notna().sum() >= max(2, int(len(series) * 0.5)):
         return numbers, False
     return pd.Series(range(len(series)), index=series.index), False
+
+
+def _align_zero_axes(primary: Any, secondary: Any) -> None:
+    """Align the relative vertical positions of zero on two autoscaled axes."""
+    axes = (primary, secondary)
+    limits = []
+    for axis in axes:
+        axis.relim()
+        if not axis.has_data():
+            return
+        low, high = map(float, axis.dataLim.intervaly)
+        if not math.isfinite(low) or not math.isfinite(high):
+            return
+        limits.append((low, high))
+
+    data_low = min(low for low, _high in limits)
+    data_high = max(high for _low, high in limits)
+    if data_low < 0 < data_high:
+        zero_position = -data_low / (data_high - data_low)
+    elif data_low < 0:
+        zero_position = 1.0
+    elif data_high > 0:
+        zero_position = 0.0
+    else:
+        zero_position = 0.5
+
+    reference_spans = []
+    if zero_position < 1 and data_high > 0:
+        reference_spans.append(data_high / (1 - zero_position))
+    if zero_position > 0 and data_low < 0:
+        reference_spans.append(-data_low / zero_position)
+    reference_span = max(reference_spans, default=1.0) * 1.05
+
+    for axis, (low, high) in zip(axes, limits):
+        spans = []
+        if low < 0 and zero_position > 0:
+            spans.append(-low / zero_position)
+        if high > 0 and zero_position < 1:
+            spans.append(high / (1 - zero_position))
+        span = max(spans, default=reference_span)
+        if spans:
+            span *= 1.05
+        axis.set_ylim(-zero_position * span, (1 - zero_position) * span)
 
 
 class ColumnSearch(ttk.Frame):
@@ -355,15 +476,113 @@ class ColumnSearch(ttk.Frame):
         return "break"
 
 
+def _conditional_color(value: Any, rule: dict[str, Any] | None) -> str | None:
+    if rule is None or isinstance(value, (bool, np.bool_)):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    if rule.get("exact") is not None and number == rule["exact"]:
+        return rule["exact_color"]
+    lower = rule.get("lower")
+    upper = rule.get("upper")
+    if lower is None and upper is None:
+        return None
+    if lower is None:
+        index = 2 if number > upper else 1
+    else:
+        index = 0 if number < lower else 2 if upper is not None and number > upper else 1
+    return rule["colors"][index]
+
+
+def _table_event_position(event: tk.Event, table: ttk.Treeview) -> tuple[int, int]:
+    x_root = getattr(event, "x_root", None)
+    y_root = getattr(event, "y_root", None)
+    if x_root is None or y_root is None:
+        return event.x, event.y
+    return x_root - table.winfo_rootx(), y_root - table.winfo_rooty()
+
+
+class ConditionalCellColors:
+    """Draw only visible colored cells; Treeview tags can color rows, not cells."""
+
+    def __init__(self, table: ttk.Treeview, color: Callable[[str, str], str | None],
+                 active_columns: Callable[[], list[int]],
+                 handlers: dict[str, Callable], refresh_selection: Callable[[], None]):
+        self.table = table
+        self.color = color
+        self.active_columns = active_columns
+        self.handlers = handlers
+        self.refresh_selection = refresh_selection
+        self.labels: list[tk.Label] = []
+        self.pending: str | None = None
+        xscroll = table.cget("xscrollcommand")
+        yscroll = table.cget("yscrollcommand")
+        table.configure(
+            xscrollcommand=lambda *args: (table.tk.call(xscroll, *args) if xscroll else None, self.schedule()),
+            yscrollcommand=lambda *args: (table.tk.call(yscroll, *args) if yscroll else None, self.schedule()),
+        )
+        table.bind("<Configure>", lambda _event: self.schedule(), add="+")
+        table.bind("<Expose>", lambda _event: self.schedule(), add="+")
+        table.bind("<Destroy>", self._destroy, add="+")
+
+    def _destroy(self, event: tk.Event) -> None:
+        if event.widget == self.table and self.pending is not None:
+            self.table.after_cancel(self.pending)
+            self.pending = None
+
+    def schedule(self) -> None:
+        if self.pending is None and self.table.winfo_exists():
+            self.pending = self.table.after_idle(self.refresh)
+
+    def refresh(self) -> None:
+        self.pending = None
+        if not self.table.winfo_exists():
+            return
+        cells = []
+        columns = self.active_columns()
+        for item in self.table.get_children() if columns else ():
+            row_box = self.table.bbox(item)
+            if not row_box:
+                continue
+            for index in columns:
+                column_id = f"#{index + 1}"
+                box = self.table.bbox(item, column_id)
+                if not box or box[0] >= self.table.winfo_width() or box[0] + box[2] <= 0:
+                    continue
+                color = self.color(item, column_id)
+                if color:
+                    cells.append((item, column_id, box, color))
+        while len(self.labels) < len(cells):
+            label = tk.Label(self.table, anchor="w", bd=0, bg="#FFFFFF", font=("Segoe UI", 9))
+            for event, handler in self.handlers.items():
+                label.bind(event, handler)
+            label.bind("<MouseWheel>", lambda event: self.table.yview_scroll(-1 if event.delta > 0 else 1, "units"))
+            self.labels.append(label)
+        for index, label in enumerate(self.labels):
+            if index >= len(cells):
+                label.place_forget()
+                continue
+            item, column_id, (x, y, width, height), color = cells[index]
+            label.configure(text=str(self.table.set(item, column_id)), fg=color)
+            label.place(x=x, y=y, width=width, height=height)
+        self.refresh_selection()
+
+
 class ReadOnlyCellSelection:
     """Excel-achtige celselectie (muis, Shift, pijltjes, Ctrl+C) op een Treeview."""
 
-    def __init__(self, table: ttk.Treeview, on_context_menu: Any = None):
+    def __init__(self, table: ttk.Treeview, on_context_menu: Any = None,
+                 color: Callable[[str, str], str | None] | None = None):
         self.table = table
         self.cursor: tuple[str, str] | None = None
         self.anchor: tuple[str, str] | None = None
         self.labels: list[tk.Label] = []
         self.on_context_menu = on_context_menu
+        self.color = color
         table.bind("<Button-1>", self._click)
         table.bind("<B1-Motion>", self._drag)
         table.bind("<Key>", self._key)
@@ -435,6 +654,7 @@ class ReadOnlyCellSelection:
             x, y, width, height = self.table.bbox(item, column_id)
             label.configure(
                 text=self.table.set(item, column_id),
+                fg=(self.color(item, column_id) if self.color else None) or "#000000",
                 bg="#CFE3FF" if is_cursor else "#E3EEFC",
                 highlightthickness=2 if is_cursor else 1,
             )
@@ -451,6 +671,7 @@ class ReadOnlyCellSelection:
         label.bind("<Control-c>", self._copy)
         label.bind("<MouseWheel>", lambda event: self.table.yview_scroll(-1 if event.delta > 0 else 1, "units"))
         if self.on_context_menu:
+            label.bind("<Double-1>", self.on_context_menu)
             label.bind("<Button-3>", self.on_context_menu)
         return label
 
@@ -489,10 +710,53 @@ class ReadOnlyCellSelection:
 class CampbellViewer:
     def __init__(self, root: tk.Tk, data: pd.DataFrame, source: Path, logger: str):
         self.root = root
+        self._tool_windows: dict[str, tk.Toplevel] = {}
         self.data = data
         self.source = source
         self.logger = logger
         self.location = logger_and_location_from_filename(source)[1]
+        self.station_constants_file = station_constants_path(
+            self.logger, self.location, STATION_CONSTANTS_DIR,
+        )
+        self.station_logger_defaults_file = station_defaults_path(
+            self.logger, STATION_CONSTANTS_DIR,
+        )
+        self.station_fallbacks: list[str] = []
+        self._notified_station_fallbacks: set[tuple[str, ...]] = set()
+        self._station_profile_notified = False
+        self.definition_path: Path | None = None
+        self.no_definition_set = False
+        self.color_rules_error: str | None = None
+        try:
+            self.color_rules = load_color_rules()
+            for rule in self.color_rules.values():
+                if (not isinstance(rule, dict) or not isinstance(rule.get("colors"), list)
+                        or len(rule["colors"]) != 3):
+                    raise ValueError("Invalid color rule")
+                lower = float(rule["lower"]) if rule.get("lower") is not None else None
+                upper = float(rule["upper"]) if rule["upper"] is not None else None
+                exact = float(rule["exact"]) if rule.get("exact") is not None else None
+                if (
+                    (lower is not None and not math.isfinite(lower))
+                    or (upper is not None and not math.isfinite(upper))
+                    or (exact is not None and not math.isfinite(exact))
+                    or (lower is not None and upper is not None and lower > upper)
+                    or (lower is None and upper is None and exact is None)
+                ):
+                    raise ValueError("Invalid color rule limits")
+                for color in rule["colors"]:
+                    self.root.winfo_rgb(color)
+                exact_color = rule.get("exact_color")
+                if exact is not None and not isinstance(exact_color, str):
+                    raise ValueError("Invalid exact color")
+                if exact_color is not None:
+                    self.root.winfo_rgb(exact_color)
+                rule["lower"], rule["upper"], rule["exact"] = lower, upper, exact
+        except (OSError, ValueError, KeyError, TypeError, tk.TclError) as exc:
+            self.color_rules = {}
+            self.color_rules_error = str(exc)
+            self.root.after(200, lambda: messagebox.showerror(
+                t("color_rules.title"), t("color_rules.load_error", error=self.color_rules_error), parent=self.root))
         self.page = 0
         self.data2_page = 0
         self.chart_data = data
@@ -501,6 +765,7 @@ class CampbellViewer:
         self.formula_errors: list[str] = []
         self.pivot_frames: dict[str, pd.DataFrame] = {}
         self.pivot_columns: dict[str, str] = {}
+        self.pivot_source_columns: dict[str, str] = {}
         self.pivot_page = 0
         self._data_changed = False
         self.figures: list[Figure] = []
@@ -511,7 +776,9 @@ class CampbellViewer:
         self._window_icon_handles: list[int] = []
         self._configure_window()
         self._build_shell()
+        self._restore_definition_choice()
         self._populate_tabs()
+        self.root.after(500, self._notify_station_fallbacks)
         self._apply_window_icon()
         self.root.after(100, self._activate_window)
         self._last_selected_tab = self.notebook.select()
@@ -596,12 +863,12 @@ class CampbellViewer:
         toolbar = ttk.Frame(self.root, style="Toolbar.TFrame", padding=(14, 10))
         toolbar.pack(fill="x")
         ttk.Button(toolbar, text=t("toolbar.open_data"), command=self._choose_another_file).pack(side="left")
+        ttk.Button(toolbar, text=t("definition_set.manage"), command=self._manage_definition_sets).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text=t("toolbar.manage_columns"), command=self._manage_columns).pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text=t("toolbar.modelling"), command=self._open_modelling).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text=t("toolbar.logdef_editor"), command=self._open_logdef_editor).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text=t("toolbar.formula_editor"), command=self._open_formula_editor).pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text=t("pivot.editor"), command=self._open_pivot_editor).pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text=t("toolbar.help"), command=self._open_help).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text=t("toolbar.pivots"), command=self._open_pivot_editor).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text=t("toolbar.modelling"), command=self._open_modelling).pack(side="left", padx=(8, 0))
         self.auto_scale_y = tk.BooleanVar(value=get_auto_scale_y())
         ttk.Checkbutton(
             toolbar, text=t("toolbar.auto_scale_y"), variable=self.auto_scale_y,
@@ -609,6 +876,7 @@ class CampbellViewer:
         ).pack(side="left", padx=(14, 0))
         self.file_label = ttk.Label(toolbar, text=self.source.name, style="Toolbar.TLabel")
         self.file_label.pack(side="left", padx=(14, 0))
+        ttk.Button(toolbar, text=t("toolbar.help"), command=self._open_help).pack(side="left", padx=(8, 0))
         languages = available_languages()
         self._language_codes = list(languages)
         language_box = ttk.Combobox(
@@ -629,7 +897,8 @@ class CampbellViewer:
         self.tab_strip = ttk.Frame(self.tab_canvas)
         self.tab_buttons: list[tk.Button] = []
         self.tab_canvas.create_window(0, 0, window=self.tab_strip, anchor="nw")
-        self.tab_strip.bind("<Configure>", lambda _event: self.tab_canvas.configure(scrollregion=self.tab_canvas.bbox("all")))
+        self.tab_strip.bind("<Configure>", self._update_tab_scrollregion)
+        self.tab_canvas.bind("<Configure>", self._update_tab_scrollregion)
         self.tab_canvas.bind("<MouseWheel>", lambda event: self.tab_canvas.xview_scroll(-1 if event.delta > 0 else 1, "units"))
         self.notebook = ttk.Notebook(self.root, style="Scroll.TNotebook")
         self.notebook.pack(fill="both", expand=True, padx=10, pady=(0, 10))
@@ -649,6 +918,7 @@ class CampbellViewer:
             widget.destroy()
         self._configure_window()
         self._build_shell()
+        self._set_definition_title()
         self._populate_tabs()
         self._last_selected_tab = self.notebook.select()
         self.notebook.bind("<<NotebookTabChanged>>", self._on_notebook_tab_changed)
@@ -680,9 +950,13 @@ class CampbellViewer:
         self._add_data2_tab()
         self._compute_pivots()
         self._add_pivot_tab()
-        specs = load_chart_config(self.logger, LOGDEF_DIR, location=self.location)
-        if not specs:
-            specs = _fallback_charts(self.chart_data)
+        if self.no_definition_set:
+            specs = _raw_charts(self.chart_data)
+        else:
+            specs = (load_chart_config_file(self.definition_path) if self.definition_path is not None
+                     else load_chart_config(self.logger, LOGDEF_DIR, location=self.location))
+            if not specs:
+                specs = _fallback_charts(self.chart_data)
         specs = self._without_removed_columns(specs)
         if not specs:
             empty = ttk.Frame(self.notebook, padding=24)
@@ -698,7 +972,13 @@ class CampbellViewer:
         headers = _header_lookup(self.chart_data)
         headers.update({name.upper(): name for name in self.pivot_columns})
         used_names: set[str] = set()
-        failed_charts: list[str] = []
+        failed_charts: list[tuple[str, str, str]] = []
+        definition_path = self.definition_path
+        if definition_path is None and not self.no_definition_set:
+            definition_path = chart_config_path(self.logger, LOGDEF_DIR, self.location)
+        definition_file = (
+            definition_path.name if definition_path is not None else t("definition_set.none")
+        )
         for index, spec in enumerate(specs):
             name = spec["name"] or t("chart.default_name", number=index + 1)
             if name in used_names:
@@ -718,12 +998,28 @@ class CampbellViewer:
             except (KeyError, ValueError) as exc:
                 self.notebook.forget(page)
                 page.destroy()
-                failed_charts.append(f"{name}: {exc}")
+                columns = list(spec.get("columns", []))
+                if spec.get("type") not in {"scatter", "windroos"} and columns:
+                    columns = columns[1:]
+                column_names = ", ".join(str(column) for column in columns)
+                failed_charts.append((name, column_names, str(exc)))
         self._refresh_tab_strip()
         if len(self.notebook.tabs()) > 3:
             self.notebook.select(self.notebook.tabs()[3])
         if failed_charts:
-            message = t("chart.skipped", charts="\n".join(failed_charts))
+            grouped_failures: dict[str, list[str]] = {}
+            for name, columns, error in failed_charts:
+                entry = f"{name}\n  {columns}" if columns else name
+                grouped_failures.setdefault(error, []).append(entry)
+            chart_details = "\n\n".join(
+                f"{error}\n" + "\n".join(entries)
+                for error, entries in grouped_failures.items()
+            )
+            message = t(
+                "chart.skipped",
+                charts=chart_details,
+                definition_file=definition_file,
+            )
             self.root.after(200, lambda: messagebox.showwarning(t("chart.skipped_title"), message, parent=self.root))
 
     def _without_removed_columns(self, specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -731,8 +1027,8 @@ class CampbellViewer:
             return specs
 
         def is_removed(configured: str) -> bool:
-            name = configured[:-10] if configured.lower().endswith("@secondary") else configured
-            return name.strip().casefold() in self.removed_columns
+            name, _, _ = parse_configured_column(configured)
+            return name.casefold() in self.removed_columns
 
         kept = []
         for spec in specs:
@@ -740,16 +1036,26 @@ class CampbellViewer:
             if not columns:
                 kept.append(spec)
                 continue
+            if spec.get("type") == "scatter":
+                remaining = ["|".join(name for name in column.split("|") if not is_removed(name))
+                             for column in columns]
+                if all(remaining):
+                    kept.append({**spec, "columns": remaining})
+                continue
             if spec.get("type") == "windroos":
                 if not is_removed(columns[0]):
                     kept.append({**spec, "columns": [columns[0], *[c for c in columns[1:] if not is_removed(c)]]})
                 continue
             remaining = [c for c in columns[1:] if not is_removed(c)]
-            # Scatter charts need both columns; other charts survive while a series remains.
-            if not remaining or (spec.get("type") == "scatter" and len(remaining) != len(columns) - 1):
+            if not remaining:
                 continue
             kept.append({**spec, "columns": [columns[0], *remaining]})
         return kept
+
+    def _update_tab_scrollregion(self, _event: tk.Event) -> None:
+        width = max(self.tab_canvas.winfo_width(), self.tab_strip.winfo_width())
+        height = max(self.tab_canvas.winfo_height(), self.tab_strip.winfo_height())
+        self.tab_canvas.configure(scrollregion=(0, 0, width, height))
 
     def _refresh_tab_strip(self) -> None:
         for child in self.tab_strip.winfo_children():
@@ -794,9 +1100,12 @@ class CampbellViewer:
         self.pivot_frames = {}
         self.pivot_bases: dict[str, pd.DataFrame] = {}
         self.pivot_columns = {}
+        self.pivot_source_columns = {}
+        if getattr(self, "no_definition_set", False):
+            return
         errors: list[str] = []
         try:
-            definitions = load_pivots(pivot_path(self.logger, self.location, PIVOT_DIR))
+            definitions = load_pivots(self._definition_pivot_path())
             available = []
             for definition in definitions:
                 if str(definition["column"]).strip().casefold() in getattr(self, "removed_columns", ()):
@@ -806,11 +1115,14 @@ class CampbellViewer:
                 else:
                     available.append(definition)
             definitions = available
+            self.pivot_source_columns = {
+                definition["name"]: definition["column"] for definition in definitions
+            }
             self.pivot_frames = calculate_pivots(self.chart_data, self.header_row_count, definitions)
             self.pivot_bases = {period: frame.copy() for period, frame in self.pivot_frames.items()}
+            macros = self._load_station_macros(errors)
             for period, frame in self.pivot_frames.items():
-                formulas = load_formulas(self.logger, self.location, PIVOT_FORMULA_DIR / period)
-                macros = load_funcdefs(FUNCTION_DIR)
+                formulas = self._load_definition_formulas(PIVOT_FORMULA_DIR / period)
                 calculated, _names, formula_errors = apply_formulas(frame, formulas, 0, macros)
                 errors.extend(f"{t('pivot.period.' + period)}: {error}" for error in formula_errors)
                 self.pivot_frames[period] = calculated
@@ -825,6 +1137,7 @@ class CampbellViewer:
             self.pivot_frames = {}
             self.pivot_bases = {}
             self.pivot_columns = {}
+            self.pivot_source_columns = {}
             errors.append(str(exc))
         if errors:
             self.root.after(200, lambda: messagebox.showwarning(t("pivot.editor"), "\n".join(errors), parent=self.root))
@@ -849,13 +1162,44 @@ class CampbellViewer:
         self.pivot_table.grid(row=1, column=0, sticky="nsew")
         ybar.grid(row=1, column=1, sticky="ns")
         xbar.grid(row=2, column=0, sticky="ew")
-        self.pivot_selection = ReadOnlyCellSelection(self.pivot_table)
+        pivot_color = lambda item, column: self._cell_color("pivot", self.pivot_table, item, column)
+        self.pivot_selection = ReadOnlyCellSelection(
+            self.pivot_table,
+            on_context_menu=lambda event: self._show_color_rules_for_column(
+                event, "pivot", self.pivot_table,
+            ),
+            color=pivot_color,
+        )
+        self.pivot_colors = ConditionalCellColors(
+            self.pivot_table, pivot_color, lambda: self._colored_columns("pivot", self.pivot_table),
+            {
+                "<Button-1>": self.pivot_selection._click,
+                "<B1-Motion>": self.pivot_selection._drag,
+                "<Double-1>": lambda event: self._show_color_rules_for_column(
+                    event, "pivot", self.pivot_table,
+                ),
+                "<Button-3>": lambda event: self._show_color_rules_for_column(
+                    event, "pivot", self.pivot_table,
+                ),
+            },
+            self.pivot_selection.refresh,
+        )
+        self.pivot_table.bind(
+            "<Button-3>",
+            lambda event: self._show_color_rules_for_column(event, "pivot", self.pivot_table),
+        )
+        self.pivot_table.bind(
+            "<Double-1>",
+            lambda event: self._show_color_rules_for_header(event, "pivot", self.pivot_table),
+        )
         bottom = ttk.Frame(page)
         bottom.grid(row=3, column=0, columnspan=2, sticky="ew")
         self.pivot_page_label = tk.StringVar()
         ttk.Button(bottom, text=t("button.previous"), command=lambda: self._change_pivot_page(-1)).pack(side="left")
         ttk.Label(bottom, textvariable=self.pivot_page_label).pack(side="left", padx=12)
         ttk.Button(bottom, text=t("button.next"), command=lambda: self._change_pivot_page(1)).pack(side="left")
+        ttk.Button(bottom, text=t("color_rules.title"),
+                   command=lambda: self._edit_color_rules("pivot", self.pivot_table)).pack(side="left", padx=8)
         ColumnSearch(bottom, self.pivot_table,
                      lambda index: self._select_search_column(self.pivot_table, self.pivot_selection, index)).pack(side="right")
         if self.pivot_periods:
@@ -874,6 +1218,7 @@ class CampbellViewer:
         if index < 0:
             table.configure(columns=())
             self.pivot_page_label.set(t("pivot.empty"))
+            self.pivot_colors.schedule()
             return
         frame = self.pivot_frames[self.pivot_periods[index]]
         columns = list(frame.columns)
@@ -886,6 +1231,7 @@ class CampbellViewer:
         for row in frame.iloc[start:end].itertuples(index=False, name=None):
             table.insert("", "end", values=["" if pd.isna(value) else f"{value:.6g}" if isinstance(value, float) else str(value) for value in row])
         self.pivot_page_label.set(t("page.label", first=f"{start + 1 if end else 0:,}", last=f"{end:,}", count=f"{len(frame):,}", page=self.pivot_page + 1, pages=max(1, math.ceil(len(frame) / PAGE_SIZE))))
+        self.pivot_colors.schedule()
 
     def _change_pivot_page(self, direction: int) -> None:
         index = self.pivot_choice.current()
@@ -896,21 +1242,76 @@ class CampbellViewer:
         self._show_pivot_page()
 
     def _compute_calc(self) -> None:
+        if getattr(self, "no_definition_set", False):
+            self.chart_data = self.data.copy()
+            self.calc_columns = []
+            self.formula_errors = []
+            self.station_fallbacks = []
+            return
         errors: list[str] = []
         try:
-            formulas = load_formulas(self.logger, self.location, FORMULA_DIR)
+            formulas = self._load_definition_formulas(FORMULA_DIR)
         except ValueError as exc:
             formulas = []
             errors.append(str(exc))
         try:
-            macros = load_funcdefs(FUNCTION_DIR)
-        except ValueError as exc:
+            macros = self._load_station_macros(errors)
+        except (OSError, ValueError) as exc:
             macros = {}
+            self.station_fallbacks = []
             errors.append(str(exc))
         self.chart_data, self.calc_columns, formula_errors = apply_formulas(
             self.data, formulas, self.header_row_count, macros
         )
         self.formula_errors = errors + formula_errors
+
+    def _load_station_macros(self, errors: list[str] | None = None) -> dict[str, dict[str, Any]]:
+        try:
+            macros, self.station_fallbacks = load_station_macros(
+                FUNCTION_DIR,
+                self.station_constants_file,
+                GENERAL_CONSTANTS_FILE,
+                STATION_DEFAULTS_FILE,
+                self.station_logger_defaults_file,
+            )
+            return macros
+        except (OSError, ValueError) as exc:
+            if errors is None:
+                raise
+            errors.append(str(exc))
+            macros, defaults = load_shared_macros(
+                FUNCTION_DIR, GENERAL_CONSTANTS_FILE, STATION_DEFAULTS_FILE,
+                self.station_logger_defaults_file,
+            )
+            self.station_fallbacks = list(defaults)
+            return macros
+
+    def _notify_station_fallbacks(self) -> None:
+        missing = tuple(self.station_fallbacks)
+        profile_missing = bool(self.location) and not self.station_constants_file.is_file()
+        messages = []
+        if profile_missing and not self._station_profile_notified:
+            self._station_profile_notified = True
+            logger_file = logger_defaults_source(self.station_logger_defaults_file)
+            if logger_file.is_file():
+                messages.append(t("station.profile_missing", station=self.station_constants_file.name, logger=logger_file.name))
+            else:
+                messages.append(t("station.profile_and_logger_missing",
+                                  station=self.station_constants_file.name, logger=self.station_logger_defaults_file.name))
+        if missing and not profile_missing and missing not in self._notified_station_fallbacks:
+            self._notified_station_fallbacks.add(missing)
+            messages.append(t(
+                "station.fallback_notice",
+                station=self.station_constants_file.stem,
+                names=", ".join(missing),
+            ))
+        if not messages:
+            return
+        messagebox.showwarning(
+            t("station.title"),
+            "\n\n".join(messages),
+            parent=self.root,
+        )
 
     def _add_data2_tab(self) -> None:
         page = ttk.Frame(self.notebook, padding=10)
@@ -942,7 +1343,26 @@ class CampbellViewer:
         ttk.Label(controls, textvariable=self.data2_page_label).pack(side="left", padx=12)
         ttk.Button(controls, text=t("button.next"), command=lambda: self._change_data2_page(1)).pack(side="left")
         self.data2_table = table
-        self.data2_selection = ReadOnlyCellSelection(table)
+        calc_color = lambda item, column: self._cell_color("calc", table, item, column)
+        self.data2_selection = ReadOnlyCellSelection(
+            table,
+            on_context_menu=lambda event: self._show_color_rules_for_column(event, "calc", table),
+            color=calc_color,
+        )
+        self.data2_colors = ConditionalCellColors(
+            table, calc_color, lambda: self._colored_columns("calc", table),
+            {
+                "<Button-1>": self.data2_selection._click,
+                "<B1-Motion>": self.data2_selection._drag,
+                "<Double-1>": lambda event: self._show_color_rules_for_column(event, "calc", table),
+                "<Button-3>": lambda event: self._show_color_rules_for_column(event, "calc", table),
+            },
+            self.data2_selection.refresh,
+        )
+        table.bind("<Button-3>", lambda event: self._show_color_rules_for_column(event, "calc", table))
+        table.bind("<Double-1>", lambda event: self._show_color_rules_for_header(event, "calc", table))
+        ttk.Button(controls, text=t("color_rules.title"),
+                   command=lambda: self._edit_color_rules("calc", table)).pack(side="left", padx=8)
         ColumnSearch(controls, table,
                      lambda index: self._select_search_column(table, self.data2_selection, index)).pack(side="right")
         self.data2_columns = columns
@@ -974,6 +1394,7 @@ class CampbellViewer:
         ))
         errors = " | " + t("calc.errors", count=len(self.formula_errors), errors="; ".join(self.formula_errors)) if self.formula_errors else ""
         self.data2_info.set(t("calc.info", count=len(self.calc_columns), errors=errors))
+        self.data2_colors.schedule()
 
     def _change_data2_page(self, direction: int) -> None:
         count = len(self.chart_data) - self.header_row_count
@@ -1059,6 +1480,8 @@ class CampbellViewer:
         ttk.Label(controls, textvariable=self.page_label).pack(side="left", padx=12)
         ttk.Button(controls, text=t("button.next"), command=lambda: self._change_page(1)).pack(side="left")
         ttk.Button(controls, text=t("button.save"), command=self._save_data).pack(side="right")
+        ttk.Button(controls, text=t("color_rules.title"),
+                   command=lambda: self._edit_color_rules("data", table)).pack(side="left", padx=8)
         self.table = table
         self.frozen_table = frozen_table
         self._marked_column_id: str | None = None
@@ -1073,6 +1496,16 @@ class CampbellViewer:
         self._edit_entry: tk.Entry | None = None
         ColumnSearch(controls, table, self._select_data_search_column).pack(side="right")
         self._add_spreadsheet_menu(table)
+        data_color = lambda item, column: self._cell_color("data", table, item, column)
+        self.data_colors = ConditionalCellColors(
+            table, data_color, lambda: self._colored_columns("data", table),
+            {"<Button-1>": self._on_table_click, "<B1-Motion>": self._on_table_drag,
+             "<Double-1>": self._begin_cell_edit,
+             "<Button-3>": lambda event: self._show_spreadsheet_menu(
+                 event, self._spreadsheet_menu, "data", table,
+             )},
+            self._place_cursor,
+        )
         self._show_page()
 
     @staticmethod
@@ -1093,6 +1526,171 @@ class CampbellViewer:
             selection.set_cursor(item, f"#{index + 1}")
         table.focus_set()
 
+    def _color_rule_key(self, sheet: str, column: str) -> str:
+        if sheet == "pivot":
+            index = self.pivot_choice.current()
+            sheet = f"pivot:{self.pivot_periods[index]}" if index >= 0 else "pivot"
+        return json.dumps([self.logger, self.location, sheet, column], ensure_ascii=False)
+
+    def _colored_columns(self, sheet: str, table: ttk.Treeview) -> list[int]:
+        return [index for index, column in enumerate(table["columns"])
+                if self._color_rule_key(sheet, str(column)) in self.color_rules]
+
+    def _cell_color(self, sheet: str, table: ttk.Treeview, item: str, column_id: str) -> str | None:
+        column_index = int(column_id[1:]) - 1
+        columns = table["columns"]
+        if column_index >= len(columns):
+            return None
+        column = str(columns[column_index])
+        rule = self.color_rules.get(self._color_rule_key(sheet, column))
+        if not rule:
+            return None
+        if sheet == "data":
+            frame = self.data
+            row = self.header_row_count + self.page * PAGE_SIZE + table.index(item)
+        elif sheet == "calc":
+            frame = self.chart_data
+            row = self.header_row_count + self.data2_page * PAGE_SIZE + table.index(item)
+        else:
+            index = self.pivot_choice.current()
+            if index < 0:
+                return None
+            frame = self.pivot_frames[self.pivot_periods[index]]
+            row = self.pivot_page * PAGE_SIZE + table.index(item)
+        return _conditional_color(frame.iloc[row][column], rule)
+
+    def _edit_color_rules(self, sheet: str, table: ttk.Treeview, column: str | None = None) -> None:
+        window_key = f"color_rules:{sheet}"
+        if focus_registered_window(self._tool_windows, window_key):
+            return
+        if self.color_rules_error is not None:
+            messagebox.showerror(t("color_rules.title"),
+                                 t("color_rules.load_error", error=self.color_rules_error), parent=self.root)
+            return
+        columns = [str(column) for column in table["columns"]]
+        if not columns:
+            messagebox.showinfo(t("color_rules.title"), t("color_rules.no_columns"), parent=self.root)
+            return
+        if sheet == "data":
+            self._finish_cell_edit(save=True)
+            cursor = self._cursor
+        else:
+            cursor = self.data2_selection.cursor if sheet == "calc" else self.pivot_selection.cursor
+        selected = columns.index(column) if column in columns else (int(cursor[1][1:]) - 1 if cursor else 0)
+        window = tk.Toplevel(self.root)
+        register_window(self._tool_windows, window_key, window)
+        window.title(t("color_rules.title"))
+        window.transient(self.root)
+        frame = ttk.Frame(window, padding=12)
+        frame.pack(fill="both", expand=True)
+        column_var = tk.StringVar(value=columns[selected])
+        lower = tk.StringVar()
+        upper = tk.StringVar()
+        exact_value = tk.StringVar()
+        colors = ["#C00000", "#000000", "#0066CC"]
+        exact_color = ["#7030A0"]
+        ttk.Label(frame, text=t("color_rules.column")).grid(row=0, column=0, sticky="w")
+        choice = ttk.Combobox(frame, textvariable=column_var, values=columns, state="readonly", width=28)
+        choice.grid(row=0, column=1, columnspan=2, sticky="ew", pady=4)
+        column_sort = ColumnComboSort(frame, choice, columns)
+        column_sort.button.grid(row=0, column=3, sticky="w", padx=6)
+        for row, key, variable in ((1, "lower", lower), (2, "upper", upper)):
+            ttk.Label(frame, text=t("color_rules." + key)).grid(row=row, column=0, sticky="w")
+            ttk.Entry(frame, textvariable=variable).grid(row=row, column=1, columnspan=2, sticky="ew", pady=4)
+        ttk.Label(frame, text=t("color_rules.exact")).grid(row=3, column=0, sticky="w")
+        ttk.Entry(frame, textvariable=exact_value).grid(row=3, column=1, columnspan=2, sticky="ew", pady=4)
+        buttons: list[tk.Button] = []
+
+        def choose_color(index: int) -> None:
+            _rgb, chosen = colorchooser.askcolor(color=colors[index], parent=window, title=t("color_rules.title"))
+            if chosen:
+                colors[index] = chosen
+                buttons[index].configure(bg=chosen)
+
+        def choose_exact_color() -> None:
+            _rgb, chosen = colorchooser.askcolor(
+                color=exact_color[0], parent=window, title=t("color_rules.title"),
+            )
+            if chosen:
+                exact_color[0] = chosen
+                exact_color_button.configure(bg=chosen)
+
+        ttk.Label(frame, text=t("color_rules.exact_color")).grid(row=4, column=0, sticky="w")
+        exact_color_button = tk.Button(frame, width=12, bg=exact_color[0], command=choose_exact_color)
+        exact_color_button.grid(row=4, column=1, sticky="w", pady=3)
+
+        for index, name in enumerate(("below", "between", "above")):
+            ttk.Label(frame, text=t("color_rules." + name)).grid(row=index + 5, column=0, sticky="w")
+            button = tk.Button(frame, width=12, command=lambda i=index: choose_color(i))
+            button.grid(row=index + 5, column=1, sticky="w", pady=3)
+            buttons.append(button)
+
+        def load_selected(_event: object = None) -> None:
+            rule = self.color_rules.get(self._color_rule_key(sheet, column_var.get()))
+            lower.set(str(rule["lower"]) if rule and rule.get("lower") is not None else "")
+            upper.set(str(rule["upper"]) if rule and rule.get("upper") is not None else "")
+            exact_value.set(str(rule["exact"]) if rule and rule.get("exact") is not None else "")
+            colors[:] = rule["colors"] if rule else ["#C00000", "#000000", "#0066CC"]
+            exact_color[0] = (rule.get("exact_color") or "#7030A0") if rule else "#7030A0"
+            exact_color_button.configure(bg=exact_color[0])
+            for button, color in zip(buttons, colors):
+                button.configure(bg=color)
+
+        def persist(remove: bool = False, reset_all: bool = False) -> None:
+            updated = dict(self.color_rules)
+            if reset_all:
+                if not messagebox.askyesno(
+                    t("color_rules.title"), t("color_rules.reset_all_confirm"), parent=window,
+                ):
+                    return
+                for column_name in columns:
+                    updated.pop(self._color_rule_key(sheet, column_name), None)
+            elif remove:
+                updated.pop(self._color_rule_key(sheet, column_var.get()), None)
+            else:
+                key = self._color_rule_key(sheet, column_var.get())
+                try:
+                    exact_text = exact_value.get().strip().replace(",", ".")
+                    exact = float(exact_text) if exact_text else None
+                    low_text = lower.get().strip().replace(",", ".")
+                    high_text = upper.get().strip().replace(",", ".")
+                    if not low_text and high_text:
+                        low_text, high_text = high_text, ""
+                    low = float(low_text) if low_text else None
+                    high = float(high_text) if high_text else None
+                    if (
+                        (exact is not None and not math.isfinite(exact))
+                        or (low is not None and not math.isfinite(low))
+                        or (high is not None and not math.isfinite(high))
+                        or (low is not None and high is not None and low > high)
+                        or (exact is None and low is None)
+                    ):
+                        raise ValueError
+                except ValueError:
+                    messagebox.showerror(t("color_rules.title"), t("color_rules.invalid_limits"), parent=window)
+                    return
+                updated[key] = {
+                    "lower": low, "upper": high, "colors": list(colors),
+                    "exact": exact, "exact_color": exact_color[0],
+                }
+            try:
+                save_color_rules(updated)
+            except OSError as exc:
+                messagebox.showerror(t("color_rules.title"), t("color_rules.save_error", error=exc), parent=window)
+                return
+            self.color_rules = updated
+            {"data": self.data_colors, "calc": self.data2_colors, "pivot": self.pivot_colors}[sheet].schedule()
+            window.destroy()
+
+        choice.bind("<<ComboboxSelected>>", load_selected)
+        ttk.Button(frame, text=t("color_rules.reset_all"), command=lambda: persist(reset_all=True)).grid(
+            row=8, column=0, pady=(10, 0),
+        )
+        ttk.Button(frame, text=t("button.apply"), command=persist).grid(row=8, column=1, pady=(10, 0))
+        ttk.Button(frame, text=t("button.remove"), command=lambda: persist(True)).grid(row=8, column=2, pady=(10, 0))
+        ttk.Button(frame, text=t("button.close"), command=window.destroy).grid(row=8, column=3, pady=(10, 0))
+        load_selected()
+
     def _make_cell_label(self, cursor: bool) -> tk.Label:
         label = tk.Label(
             self.table, anchor="w", bd=0, fg="#000000",
@@ -1103,7 +1701,12 @@ class CampbellViewer:
         label.bind("<Button-1>", self._on_table_click)
         label.bind("<B1-Motion>", self._on_table_drag)
         label.bind("<Double-1>", self._begin_cell_edit)
-        label.bind("<Button-3>", lambda event: self._show_spreadsheet_menu(event, self._spreadsheet_menu))
+        label.bind(
+            "<Button-3>",
+            lambda event: self._show_spreadsheet_menu(
+                event, self._spreadsheet_menu, "data", self.table,
+            ),
+        )
         label.bind("<MouseWheel>", lambda event: self.table.yview_scroll(-1 if event.delta > 0 else 1, "units"))
         return label
 
@@ -1128,6 +1731,9 @@ class CampbellViewer:
 
 
     def _begin_cell_edit(self, event: tk.Event) -> str:
+        x, y = _table_event_position(event, self.table)
+        if self.table.identify_region(x, y) == "heading":
+            return self._show_color_rules_for_header(event, "data", self.table) or "break"
         cell = self._cell_at(event)
         if cell:
             self._set_cursor(*cell)
@@ -1187,11 +1793,15 @@ class CampbellViewer:
             x, y, width, height = self.table.bbox(item, column_id)
             label.configure(
                 text=self.table.set(item, column_id),
+                fg=self._cell_color("data", self.table, item, column_id) or "#000000",
                 bg="#CFE3FF" if is_cursor else "#E3EEFC",
                 highlightthickness=2 if is_cursor else 1,
             )
             label.place(x=x, y=y, width=width, height=height)
             label.lift()
+        entry = getattr(self, "_edit_entry", None)
+        if entry is not None:
+            entry.lift()
 
     def _move_cursor(self, d_row: int, d_col: int, extend: bool = False) -> None:
         if self._cursor is None:
@@ -1241,6 +1851,7 @@ class CampbellViewer:
                 self.table.set(item, f"#{col + 1}", "")
         self._data_changed = True
         self._place_cursor()
+        self.data_colors.schedule()
         self.status.set(t("status.cells_cleared", count=(row2 - row1 + 1) * (col2 - col1 + 1)))
 
     def _start_cell_edit(self, item: str, column_id: str, initial: str | None = None) -> None:
@@ -1302,6 +1913,7 @@ class CampbellViewer:
         display = "" if pd.isna(value) else str(value)
         self.table.set(item, column_id, display)
         self._place_cursor()
+        self.data_colors.schedule()
         self.status.set(t("status.cell_changed", row=row_position + 1, column=column))
 
     def _save_data(self) -> None:
@@ -1352,11 +1964,75 @@ class CampbellViewer:
                 label=item["label"],
                 command=lambda action=item["action"]: self._run_spreadsheet_action(action),
             )
+        menu.add_separator()
+        menu.add_command(
+            label=t("color_rules.title"),
+            command=lambda: self._edit_color_rules("data", table, self._spreadsheet_menu_column),
+        )
+        self._spreadsheet_menu_column: str | None = None
         self._spreadsheet_menu = menu
-        table.bind("<Button-3>", lambda event: self._show_spreadsheet_menu(event, menu))
+        table.bind(
+            "<Button-3>",
+            lambda event: self._show_spreadsheet_menu(event, menu, "data", table),
+        )
 
-    def _show_spreadsheet_menu(self, event: tk.Event, menu: tk.Menu) -> str:
+    def _show_spreadsheet_menu(
+        self,
+        event: tk.Event,
+        menu: tk.Menu,
+        sheet: str | None = None,
+        table: ttk.Treeview | None = None,
+    ) -> str:
+        if sheet is not None and table is not None:
+            x, y = _table_event_position(event, table)
+            column_id = table.identify_column(x)
+            index = int(column_id[1:]) - 1 if column_id.startswith("#") else -1
+            columns = table["columns"]
+            self._spreadsheet_menu_column = (
+                str(columns[index]) if 0 <= index < len(columns) else None
+            )
+            color_item_index = menu.index("end")
+            if color_item_index is not None:
+                menu.entryconfigure(
+                    color_item_index,
+                    state="normal" if self._spreadsheet_menu_column else "disabled",
+                )
+            result = self._show_color_rules_for_header(event, sheet, table)
+            if result is not None:
+                return result
         menu.tk_popup(event.x_root, event.y_root)
+        return "break"
+
+    def _show_color_rules_for_header(
+        self, event: tk.Event, sheet: str, table: ttk.Treeview,
+    ) -> str | None:
+        x, y = _table_event_position(event, table)
+        if table.identify_region(x, y) != "heading":
+            return None
+        column_id = table.identify_column(x)
+        if not column_id.startswith("#"):
+            return "break"
+        index = int(column_id[1:]) - 1
+        columns = table["columns"]
+        if not 0 <= index < len(columns):
+            return "break"
+        self._edit_color_rules(sheet, table, str(columns[index]))
+        return "break"
+
+    def _show_color_rules_for_column(
+        self, event: tk.Event, sheet: str, table: ttk.Treeview,
+    ) -> str | None:
+        x, y = _table_event_position(event, table)
+        if table.identify_region(x, y) not in {"heading", "cell"}:
+            return None
+        column_id = table.identify_column(x)
+        if not column_id.startswith("#"):
+            return "break"
+        index = int(column_id[1:]) - 1
+        columns = table["columns"]
+        if not 0 <= index < len(columns):
+            return "break"
+        self._edit_color_rules(sheet, table, str(columns[index]))
         return "break"
 
     def _run_spreadsheet_action(self, action: str) -> None:
@@ -1391,6 +2067,7 @@ class CampbellViewer:
             "page.label", first=f"{start - self.header_row_count + 1:,}", last=f"{end - self.header_row_count:,}",
             count=f"{measurement_count:,}", page=self.page + 1, pages=total_pages,
         ))
+        self.data_colors.schedule()
 
     def _change_page(self, direction: int) -> None:
         measurement_count = len(self.data) - self.header_row_count
@@ -1648,7 +2325,6 @@ class CampbellViewer:
                 return
             midpoint = max(1, len(lines) // 2)
             line_groups = [lines[:midpoint], lines[midpoint:]]
-        old_labels = [axes.get_ylabel() for axes in axes_list]
         figure.clear()
         split_axes = figure.subplots(len(line_groups), 1, sharex=True, squeeze=False).flatten().tolist()
         for index, (new_axes, lines) in enumerate(zip(split_axes, line_groups)):
@@ -1657,7 +2333,10 @@ class CampbellViewer:
             new_axes.spines["top"].set_visible(False)
             new_axes.spines["right"].set_visible(False)
             new_axes.tick_params(colors="#344454", labelsize=9)
-            new_axes.set_ylabel(old_labels[index] or (t("axis.primary") if index == 0 else t("axis.secondary")))
+            columns = [getattr(line, "_campbell_column", "") for line in lines]
+            new_axes.set_ylabel(self._axis_label_with_units(
+                t("axis.value") if index == 0 else t("axis.secondary"), columns,
+            ))
             new_handles = []
             for line in lines:
                 new_line, = new_axes.plot(
@@ -1703,6 +2382,10 @@ class CampbellViewer:
                 new_line._campbell_column = line._campbell_column
             new_handles.append(new_line)
         target.set_xlabel(t("axis.time"))
+        target.set_ylabel(self._axis_label_with_units(
+            t("axis.value"),
+            [getattr(line, "_campbell_column", "") for line in lines],
+        ))
         target.relim()
         target.set_autoscale_on(True)
         target.autoscale(enable=True, axis="both", tight=False)
@@ -1886,7 +2569,9 @@ class CampbellViewer:
                 for patch, row in zip(bars, frame.index[valid]):
                     patch._campbell_target = (row, column)
         axes.set_xlabel(x_column)
-        axes.set_ylabel(t("axis.value"))
+        axes.set_ylabel(self._axis_label_with_units(
+            t("axis.value"), [item[0] for item in series], data,
+        ))
         if is_date:
             axes.xaxis.set_major_formatter(mdates.ConciseDateFormatter(axes.xaxis.get_major_locator()))
         if spec["minimum"] is not None or spec["maximum"] is not None:
@@ -1907,7 +2592,7 @@ class CampbellViewer:
         x_column, _ = _resolve_header(headers, columns[0])
         x_values, is_date = _x_values(data[x_column])
         if not is_date and any(
-            headers.get((name[:-10] if name.lower().endswith("@secondary") else name).strip().upper()) in self.pivot_columns
+            headers.get(parse_configured_column(name)[0].upper()) in self.pivot_columns
             for name in columns[1:]
         ):
             dates = pd.to_datetime(data[x_column], format="mixed", errors="coerce")
@@ -1916,7 +2601,7 @@ class CampbellViewer:
                 x_values, is_date = dates, True
         height_column: str | None = None
         height_values: list[Any] = []
-        for configured_column in columns[1:]:
+        for configured_column in ([] if spec.get("raw_single") else columns[1:]):
             try:
                 candidate, _ = _resolve_header(headers, configured_column)
             except ValueError:
@@ -1935,15 +2620,17 @@ class CampbellViewer:
 
         secondary_axes = None
         legend_handles = []
+        primary_columns: list[str] = []
+        secondary_columns: list[str] = []
         missing_columns = []
         plotted = 0
         for series_index, configured_column in enumerate(columns[1:]):
             try:
                 column, secondary = _resolve_header(headers, configured_column)
             except ValueError:
-                missing_columns.append(configured_column.removesuffix("@secondary"))
+                missing_columns.append(parse_configured_column(configured_column)[0])
                 continue
-            if column.upper() == "HOOGTE":
+            if column.upper() == "HOOGTE" and not spec.get("raw_single"):
                 continue
             pivot_period = self.pivot_columns.get(column)
             series_data = self.pivot_frames[pivot_period] if pivot_period else data
@@ -1974,7 +2661,8 @@ class CampbellViewer:
                 if not valid.any():
                     continue
                 color_index = series_index * len(chart_heights) + height_index
-                color = LINE_COLORS[color_index % len(LINE_COLORS)]
+                configured_color = parse_configured_column(configured_column)[2]
+                color = configured_color or LINE_COLORS[color_index % len(LINE_COLORS)]
                 if spec["type"] == "bar":
                     xs = series_x[valid]
                     step = xs.diff().median()
@@ -1995,15 +2683,27 @@ class CampbellViewer:
                 line._campbell_row_indices = list(series_data.index[valid])
                 line._campbell_column = column
                 legend_handles.append(line)
+                (secondary_columns if secondary else primary_columns).append(column)
                 plotted += 1
-        if not plotted:
+        if not plotted and spec.get("raw_single"):
+            axes.text(0.5, 0.5, t("err.no_plottable_data"), transform=axes.transAxes,
+                      ha="center", va="center")
+        elif not plotted:
             raise ValueError(t("err.no_plottable_data"))
-        axes.set_ylabel(t("axis.value"), color="#344454")
+        axes.set_ylabel(
+            self._axis_label_with_units(t("axis.value"), primary_columns, data),
+            color="#344454",
+        )
         if secondary_axes is not None:
-            secondary_axes.set_ylabel(t("axis.secondary"), color="#344454")
+            secondary_axes.set_ylabel(
+                self._axis_label_with_units(t("axis.secondary"), secondary_columns, data),
+                color="#344454",
+            )
         minimum, maximum = spec["minimum"], spec["maximum"]
         if minimum is not None or maximum is not None:
             axes.set_ylim(bottom=minimum, top=maximum)
+        elif secondary_axes is not None:
+            _align_zero_axes(axes, secondary_axes)
         if is_date:
             axes.xaxis.set_major_formatter(mdates.ConciseDateFormatter(axes.xaxis.get_major_locator()))
         axes.set_xlabel(x_column, color="#344454")
@@ -2031,8 +2731,8 @@ class CampbellViewer:
     ) -> None:
         if len(spec["columns"]) != 2:
             raise ValueError(t("err.scatter_needs_two"))
-        y_column, _ = _resolve_header(headers, spec["columns"][0])
-        x_column, _ = _resolve_header(headers, spec["columns"][1])
+        y_column = _resolve_scatter_header(headers, spec["columns"][0])
+        x_column = _resolve_scatter_header(headers, spec["columns"][1])
         x_period = self.pivot_columns.get(x_column)
         y_period = self.pivot_columns.get(y_column)
         x_frame = self.pivot_frames[x_period] if x_period else data
@@ -2052,8 +2752,8 @@ class CampbellViewer:
         points = axes.scatter(x_values[valid], y_values[valid], s=10, alpha=0.55, color=LINE_COLORS[0], edgecolors="none")
         points._campbell_row_indices = list(row_indices[valid])
         points._campbell_column = y_column
-        axes.set_xlabel(x_column)
-        axes.set_ylabel(y_column)
+        axes.set_xlabel(self._axis_label_with_units(x_column, [x_column], data))
+        axes.set_ylabel(self._axis_label_with_units(y_column, [y_column], data))
         axes.grid(True, color="#DCE2E8", linewidth=0.7)
         if not valid.any():
             raise ValueError(t("err.scatter_no_numeric"))
@@ -2167,7 +2867,14 @@ class CampbellViewer:
             polar_axes.set_xticklabels(labels)
             polar_axes.legend(loc="upper right", bbox_to_anchor=(1.25, 1.1))
             polar_axes.set_title(spec["name"], loc="left", fontsize=13, fontweight="bold", color="#1F2D3A", pad=22)
-            polar_axes.set_ylabel(t("axis.mean_concentration"), labelpad=28)
+            polar_axes.set_ylabel(
+                self._axis_label_with_units(
+                    t("axis.mean_concentration"),
+                    [_resolve_header(headers, configured)[0] for configured in concentration_names],
+                    data,
+                ),
+                labelpad=28,
+            )
             return polar_axes
         counts = [0] * bins
         for direction in directions:
@@ -2185,6 +2892,29 @@ class CampbellViewer:
         polar_axes.set_title(spec["name"], loc="left", fontsize=13, fontweight="bold", color="#1F2D3A", pad=22)
         polar_axes.set_ylabel(t("axis.percentage"), labelpad=28)
         return polar_axes
+
+    def _column_unit(self, column: str, data: pd.DataFrame | None = None) -> str:
+        source_column = getattr(self, "pivot_source_columns", {}).get(column)
+        if source_column is not None:
+            data = getattr(self, "chart_data", data)
+            column = source_column
+        frame = data if data is not None else getattr(self, "chart_data", None)
+        if frame is None or getattr(self, "header_row_count", 0) < 1 or column not in frame.columns:
+            return ""
+        unit = frame.iloc[0][column]
+        if pd.isna(unit):
+            return ""
+        return str(unit).strip()
+
+    def _axis_label_with_units(
+        self, label: str, columns: list[str], data: pd.DataFrame | None = None,
+    ) -> str:
+        units: list[str] = []
+        for column in columns:
+            unit = self._column_unit(column, data)
+            if unit and unit not in units:
+                units.append(unit)
+        return f"{label} [{', '.join(units)}]" if units else label
 
     def _on_auto_scale_toggle(self) -> None:
         enabled = self.auto_scale_y.get()
@@ -2299,7 +3029,251 @@ class CampbellViewer:
             self._fit_y_to_view(canvas, axes_list)
         canvas.draw_idle()
 
+    def _definition_identity(self) -> tuple[str, str | None]:
+        path = getattr(self, "definition_path", None)
+        return (path.stem, None) if path is not None else (self.logger, self.location)
+
+    def _definition_pivot_path(self) -> Path:
+        path = getattr(self, "definition_path", None)
+        if path is not None:
+            return PIVOT_DIR / f"{path.stem.upper()}.pivotdef"
+        return pivot_path(self.logger, self.location, PIVOT_DIR)
+
+    def _definition_formula_path(self, directory: Path) -> Path:
+        path = getattr(self, "definition_path", None)
+        if path is not None:
+            return directory / f"{path.stem.upper()}.calcdef"
+        return formula_path(self.logger, self.location, directory)
+
+    def _load_definition_formulas(self, directory: Path) -> list[dict[str, str]]:
+        return load_formulas_file(self._definition_formula_path(directory))
+
+    def _definition_catalog_dir(self) -> Path:
+        path = getattr(self, "definition_path", None)
+        if path is not None:
+            folder = FUNCTION_DIR / path.stem.upper()
+            return folder if folder.is_dir() else FUNCTION_DIR
+        active = chart_config_path(self.logger, LOGDEF_DIR, self.location)
+        folder = FUNCTION_DIR / active.stem.upper() if active else None
+        return folder if folder is not None and folder.is_dir() else FUNCTION_DIR
+
+    def _set_definition_title(self) -> None:
+        title = f"Campbell Sci | {self.source.name}"
+        if self.no_definition_set:
+            title += f" | {t('definition_set.none')}"
+        elif self.definition_path is not None:
+            title += f" | {self.definition_path.stem}"
+        self.root.title(title)
+
+    def _restore_definition_choice(self) -> None:
+        self.definition_path = None
+        failed: list[str] = []
+        candidates = _chart_config_candidates(self.logger, LOGDEF_DIR, self.location)
+        try:
+            remembered = get_definition_set(self.logger)
+        except (OSError, ValueError) as exc:
+            remembered = None
+            message = t("definition_set.remember_failed", error=exc)
+            self.root.after(
+                200,
+                lambda text=message: messagebox.showwarning(
+                    t("definition_set.manage"), text, parent=self.root,
+                ),
+            )
+        if remembered:
+            remembered_path = Path(remembered)
+            remembered_key = str(remembered_path.resolve()).casefold()
+            candidate_keys = {str(path.resolve()).casefold() for path in candidates}
+            if self.location is None and remembered_key not in candidate_keys:
+                candidates.insert(0, remembered_path)
+        for path in candidates:
+            if not path.is_file():
+                continue
+            try:
+                load_chart_config_file(path)
+            except (OSError, ValueError) as exc:
+                failed.append(f"{path.name}: {exc}")
+                continue
+            self.definition_path = path
+            break
+        self.no_definition_set = self.definition_path is None
+        if self.logger.upper() == "BM" and self.definition_path is not None:
+            self._remember_definition_set(self.definition_path)
+        if failed:
+            if self.definition_path is not None:
+                message = t(
+                    "definition_set.fallback",
+                    error="\n".join(failed),
+                    fallback=self.definition_path.stem,
+                )
+            else:
+                message = t("definition_set.restore_choice_failed", error="\n".join(failed))
+            self.root.after(
+                200,
+                lambda: messagebox.showwarning(t("definition_set.manage"), message, parent=self.root),
+            )
+        self._set_definition_title()
+
+    def _use_no_definition_set(self) -> bool:
+        self._finish_cell_edit(save=True)
+        previous, previous_none = self.definition_path, self.no_definition_set
+        self.definition_path, self.no_definition_set = None, True
+        try:
+            self._reload_formulas()
+        except (OSError, ValueError, tk.TclError) as exc:
+            self.definition_path, self.no_definition_set = previous, previous_none
+            error = str(exc)
+            try:
+                self._reload_formulas()
+            except (OSError, ValueError, tk.TclError) as restore_error:
+                error += "\n" + t("definition_set.restore_failed", error=restore_error)
+            messagebox.showerror(t("definition_set.manage"), t("definition_set.load_failed", error=error), parent=self.root)
+            return False
+        self._remember_definition_set(None)
+        self._data_changed = False
+        self._set_definition_title()
+        self.status.set(t("definition_set.none_active"))
+        return True
+
+    def _remember_definition_set(self, path: Path | None) -> None:
+        try:
+            set_definition_set(self.logger, path)
+        except (OSError, ValueError) as exc:
+            messagebox.showwarning(
+                t("definition_set.manage"),
+                t("definition_set.remember_failed", error=exc),
+                parent=self.root,
+            )
+
+    def _require_definition_set(self) -> bool:
+        if not self.no_definition_set:
+            return True
+        messagebox.showinfo(t("definition_set.manage"), t("definition_set.select_to_edit"), parent=self.root)
+        return False
+
+    def _manage_definition_sets(self) -> None:
+        if focus_registered_window(self._tool_windows, "definition_sets"):
+            return
+        manager = DefinitionSetManager(
+            self.root, LOGDEF_DIR, FORMULA_DIR, PIVOT_DIR, PIVOT_FORMULA_DIR,
+            FUNCTION_DIR, self._apply_definition_set, self._definition_set_changed,
+            initial_path=self.definition_path, on_clear=self._use_no_definition_set, logger=self.logger,
+        )
+        register_window(self._tool_windows, "definition_sets", manager)
+        manager.iconbitmap(str(application_icon_path()))
+
+    def _definition_set_changed(
+        self, action: str, previous: Path, current: Path | None,
+    ) -> None:
+        try:
+            update_definition_set_paths(previous, current)
+        except (OSError, ValueError) as exc:
+            messagebox.showwarning(
+                t("definition_set.manage"),
+                t("definition_set.remember_failed", error=exc),
+                parent=self.root,
+            )
+        active = self.definition_path
+        if active is None or active.resolve() != previous.resolve():
+            return
+        if action == "rename" and current is not None:
+            self.definition_path = current
+            self._set_definition_title()
+            self.status.set(t("definition_set.active", name=current.stem))
+        elif action == "delete":
+            self._use_no_definition_set()
+
+    def _apply_definition_set(self, path: Path) -> bool:
+        try:
+            load_chart_config_file(path)
+            load_formulas_file(FORMULA_DIR / f"{path.stem.upper()}.calcdef")
+            load_pivots(PIVOT_DIR / f"{path.stem.upper()}.pivotdef")
+            for period in PERIODS:
+                load_formulas_file(PIVOT_FORMULA_DIR / period / f"{path.stem.upper()}.calcdef")
+            load_funcdefs(FUNCTION_DIR)
+            load_catalog(FUNCTION_DIR / path.stem.upper() / CATALOG_NAME)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(t("definition_set.load"), t("definition_set.load_failed", error=exc), parent=self.root)
+            return False
+        self._finish_cell_edit(save=True)
+        previous, previous_none = self.definition_path, self.no_definition_set
+        self.definition_path, self.no_definition_set = path, False
+        try:
+            self._reload_formulas()
+        except (OSError, ValueError, tk.TclError) as exc:
+            self.definition_path, self.no_definition_set = previous, previous_none
+            error = str(exc)
+            try:
+                self._reload_formulas()
+            except (OSError, ValueError, tk.TclError) as restore_error:
+                error += "\n" + t("definition_set.restore_failed", error=restore_error)
+            messagebox.showerror(t("definition_set.load"), t("definition_set.load_failed", error=error), parent=self.root)
+            return False
+        self._remember_definition_set(path)
+        self._data_changed = False
+        self._set_definition_title()
+        self.status.set(t("definition_set.active", name=path.stem))
+        return True
+
+    def _editor_opened_definition_set(self, path: Path) -> list[str] | None:
+        if not self._apply_definition_set(path):
+            return None
+        return [str(column) for column in self.chart_data.columns] + list(self.pivot_columns)
+
+    def _save_definition_set(self, path: Path, content: str) -> bool:
+        if path.suffix.casefold() == ".logdef":
+            path = path.with_suffix(".chtdef")
+        logger, location = self._definition_identity()
+        active = None if self.no_definition_set else (
+            self.definition_path or chart_config_path(self.logger, LOGDEF_DIR, self.location)
+        )
+        legacy_pair = (
+            active is not None
+            and {active.suffix.casefold(), path.suffix.casefold()} == {".logdef", ".chtdef"}
+        )
+        if (active is not None and active.resolve() != path.resolve() and not legacy_pair
+                and active.stem.casefold() == path.stem.casefold()):
+            raise ValueError(t("definition_set.same_name", name=path.stem))
+        parse_chart_config(content, path)
+        if not self.no_definition_set:
+            self._load_definition_formulas(FORMULA_DIR)
+            load_pivots(self._definition_pivot_path())
+            for period in PERIODS:
+                self._load_definition_formulas(PIVOT_FORMULA_DIR / period)
+        function_source = self._definition_catalog_dir()
+        load_funcdefs(FUNCTION_DIR)
+        if not self.no_definition_set:
+            load_catalog(function_source / CATALOG_NAME)
+        files = snapshot_files(
+            path, content, logger, location, FORMULA_DIR, PIVOT_DIR, PIVOT_FORMULA_DIR,
+            function_source, FUNCTION_DIR, exact_source=self.definition_path is not None,
+            empty_source=self.no_definition_set,
+        )
+        changes = changed_files(files)
+        source_paths = set() if self.no_definition_set else {
+            self._definition_formula_path(FORMULA_DIR).resolve(),
+            self._definition_pivot_path().resolve(),
+            *(self._definition_formula_path(PIVOT_FORMULA_DIR / period).resolve() for period in PERIODS),
+            (function_source / CATALOG_NAME).resolve(),
+        }
+        same_active = active is not None and active.resolve() == path.resolve()
+        conflicts = [p for p in changes if p.exists() and
+                     (not same_active or (p.resolve() != path.resolve() and p.resolve() not in source_paths))]
+        if conflicts:
+            if not messagebox.askyesno(
+                t("definition_set.overwrite_title"),
+                t("definition_set.overwrite", name=path.stem), parent=self.root,
+            ):
+                return False
+        write_snapshot(files)
+        return True
+
+    def _saved_definition_set(self, path: Path) -> None:
+        self._apply_definition_set(path)
+
     def _open_logdef_editor(self) -> None:
+        if focus_registered_window(self._tool_windows, "chart_definitions"):
+            return
         from logdef_editor import LogdefEditor
         editor = LogdefEditor(
             self.root,
@@ -2307,8 +3281,13 @@ class CampbellViewer:
             self.logger,
             LOGDEF_DIR,
             location=self.location,
-            on_saved=self._reload_logdef,
+            initial_path=self.definition_path,
+            on_saved=self._saved_definition_set,
+            on_opened=self._editor_opened_definition_set,
+            on_write=self._save_definition_set,
+            find_existing=not self.no_definition_set,
         )
+        register_window(self._tool_windows, "chart_definitions", editor)
         editor.iconbitmap(str(application_icon_path()))
 
     def _reload_logdef(self, path: Path) -> None:
@@ -2320,6 +3299,9 @@ class CampbellViewer:
                 parent=self.root,
             )
             return
+        if self.definition_path is not None and self.definition_path.stem.casefold() == path.stem.casefold():
+            self.definition_path = path
+            self._set_definition_title()
         self._finish_cell_edit(save=True)
         try:
             self._reload_formulas()
@@ -2330,12 +3312,15 @@ class CampbellViewer:
         self.status.set(t("status.saved", name=path.name))
 
     def _open_modelling(self) -> None:
+        if focus_registered_window(self._tool_windows, "modelling"):
+            return
         try:
             from addons.scientific_modelling.modelling_gui import open_modelling_window
             window = open_modelling_window(
                 self.root, self.chart_data, self.header_row_count, self.source.name, CONFIGS_DIR / "Modeldefs",
             )
             if window is not None:
+                register_window(self._tool_windows, "modelling", window)
                 try:
                     window.iconbitmap(str(application_icon_path()))
                 except tk.TclError:
@@ -2348,41 +3333,74 @@ class CampbellViewer:
             messagebox.showerror(t("toolbar.modelling"), f"{type(error).__name__}: {error}", parent=self.root)
 
     def _open_pivot_editor(self) -> None:
+        if focus_registered_window(self._tool_windows, "pivots"):
+            return
+        if not self._require_definition_set():
+            return
         from pivot_editor import PivotEditor
         editor = PivotEditor(
             self.root, self.chart_data, self.header_row_count,
-            pivot_path(self.logger, self.location, PIVOT_DIR), self._reload_formulas,
+            self._definition_pivot_path(), self._reload_formulas,
         )
         if editor.winfo_exists():
+            register_window(self._tool_windows, "pivots", editor)
             editor.iconbitmap(str(application_icon_path()))
 
     def _open_pivot_formulas(self) -> None:
+        if not self._require_definition_set():
+            return
         index = self.pivot_choice.current()
         if index < 0:
             messagebox.showinfo(t("pivot.formulas"), t("pivot.empty"), parent=self.root)
             return
-        from formula_editor import FormulaEditor
         period = self.pivot_periods[index]
+        window_key = f"pivot_formulas:{period}"
+        if focus_registered_window(self._tool_windows, window_key):
+            return
+        from formula_editor import FormulaEditor
+        logger, location = self._definition_identity()
         editor = FormulaEditor(
-            self.root, self.pivot_bases[period], 0, self.logger,
-            PIVOT_FORMULA_DIR / period, location=self.location,
+            self.root, self.pivot_bases[period], 0, logger,
+            PIVOT_FORMULA_DIR / period, location=location,
             on_saved=self._reload_formulas, function_dir=FUNCTION_DIR,
+            catalog_dir=self._definition_catalog_dir(),
+            station_constants_file=self.station_constants_file,
+            general_constants_file=GENERAL_CONSTANTS_FILE,
+            station_defaults_file=STATION_DEFAULTS_FILE,
+            station_logger_defaults_file=self.station_logger_defaults_file,
+            station_constants_dir=STATION_CONSTANTS_DIR,
+            file_path=(PIVOT_FORMULA_DIR / period / f"{logger.upper()}.calcdef"
+                       if self.definition_path is not None else None),
         )
+        register_window(self._tool_windows, window_key, editor)
         editor.title(f"{t('pivot.formulas')} - {t('pivot.period.' + period)}")
         editor.iconbitmap(str(application_icon_path()))
 
     def _open_formula_editor(self) -> None:
+        if focus_registered_window(self._tool_windows, "formulas"):
+            return
+        if not self._require_definition_set():
+            return
         from formula_editor import FormulaEditor
+        logger, location = self._definition_identity()
         editor = FormulaEditor(
             self.root,
             self.data,
             self.header_row_count,
-            self.logger,
+            logger,
             FORMULA_DIR,
-            location=self.location,
+            location=location,
             on_saved=self._reload_formulas,
             function_dir=FUNCTION_DIR,
+            catalog_dir=self._definition_catalog_dir(),
+            station_constants_file=self.station_constants_file,
+            general_constants_file=GENERAL_CONSTANTS_FILE,
+            station_defaults_file=STATION_DEFAULTS_FILE,
+            station_logger_defaults_file=self.station_logger_defaults_file,
+            station_constants_dir=STATION_CONSTANTS_DIR,
+            file_path=FORMULA_DIR / f"{logger.upper()}.calcdef" if self.definition_path is not None else None,
         )
+        register_window(self._tool_windows, "formulas", editor)
         editor.iconbitmap(str(application_icon_path()))
 
     def _reload_formulas(self) -> None:
@@ -2392,6 +3410,7 @@ class CampbellViewer:
         choice = self.pivot_choice.current()
         period = self.pivot_periods[choice] if choice >= 0 else None
         self._populate_tabs()
+        self.root.after(200, self._notify_station_fallbacks)
         if period in self.pivot_periods:
             self.pivot_choice.current(self.pivot_periods.index(period))
             self._change_pivot_period()
@@ -2400,6 +3419,8 @@ class CampbellViewer:
         self._last_selected_tab = self.notebook.select()
 
     def _open_help(self) -> None:
+        if focus_registered_window(self._tool_windows, "help"):
+            return
         try:
             help_file = helpdef_path()
             help_text = help_file.read_text(encoding="utf-8").strip()
@@ -2416,6 +3437,7 @@ class CampbellViewer:
             return
 
         window = tk.Toplevel(self.root)
+        register_window(self._tool_windows, "help", window)
         window.title(t("help.window_title"))
         window.iconbitmap(str(application_icon_path()))
         window.geometry("1080x740")
@@ -2463,8 +3485,11 @@ class CampbellViewer:
         ttk.Button(content, text=t("button.close"), command=window.destroy).pack(side="bottom", anchor="e", pady=(12, 0))
 
     def _manage_columns(self) -> None:
+        if focus_registered_window(self._tool_windows, "manage_columns"):
+            return
         names = [str(c) for c in self.data.columns]
         window = tk.Toplevel(self.root)
+        register_window(self._tool_windows, "manage_columns", window)
         window.title(t("dialog.manage_columns"))
         window.transient(self.root)
         window.geometry("360x520")
@@ -2472,10 +3497,12 @@ class CampbellViewer:
         buttons.pack(side="bottom", fill="x")
         side = ttk.Frame(window, padding=8)
         side.pack(side="right", fill="y")
-        listbox = tk.Listbox(window, selectmode="extended", exportselection=False)
-        listbox.pack(side="left", fill="both", expand=True)
-        for name in names[1:]:
-            listbox.insert("end", name)
+        list_frame = ttk.Frame(window)
+        list_frame.pack(side="left", fill="both", expand=True)
+        listbox = tk.Listbox(list_frame, selectmode="extended", exportselection=False)
+        sorter = ColumnListSort(list_frame, listbox, names[1:])
+        sorter.button.pack(anchor="w")
+        listbox.pack(fill="both", expand=True)
 
         def move(step: int) -> None:
             selection = list(listbox.curselection())
@@ -2494,13 +3521,14 @@ class CampbellViewer:
             listbox.selection_clear(0, "end")
             for index in selection:
                 listbox.selection_set(index)
+            sorter.values = list(listbox.get(0, "end"))
 
         def delete() -> None:
-            for index in reversed(listbox.curselection()):
-                listbox.delete(index)
+            selected = {listbox.get(index) for index in listbox.curselection()}
+            sorter.set_values([name for name in sorter.values if name not in selected])
 
         def apply() -> None:
-            order = [names[0]] + list(listbox.get(0, "end"))
+            order = [names[0]] + sorter.values
             if order == names:
                 window.destroy()
                 return
@@ -2515,8 +3543,16 @@ class CampbellViewer:
             self._populate_tabs()
             self._last_selected_tab = self.notebook.select()
 
-        ttk.Button(side, text=t("button.move_up"), command=lambda: move(-1)).pack(fill="x", pady=2)
-        ttk.Button(side, text=t("button.move_down"), command=lambda: move(1)).pack(fill="x", pady=2)
+        up = ttk.Button(side, text=t("button.move_up"), command=lambda: move(-1))
+        down = ttk.Button(side, text=t("button.move_down"), command=lambda: move(1))
+        up.pack(fill="x", pady=2)
+        down.pack(fill="x", pady=2)
+        def update_move_buttons() -> None:
+            state = "disabled" if sorter.enabled.get() else "normal"
+            up.configure(state=state)
+            down.configure(state=state)
+
+        sorter.on_change = update_move_buttons
         ttk.Button(side, text=t("button.delete"), command=delete).pack(fill="x", pady=(12, 2))
         ttk.Button(
             side, text=t("button.add_columns"),
@@ -2529,6 +3565,8 @@ class CampbellViewer:
         window.grab_set()
 
     def _add_columns_from_file(self, parent=None, on_added=None) -> None:
+        if focus_registered_window(self._tool_windows, "add_columns"):
+            return
         parent = parent or self.root
         selected = filedialog.askopenfilename(
             parent=parent,
@@ -2548,6 +3586,7 @@ class CampbellViewer:
             return
         available = [str(c) for c in extra.columns[1:]]
         window = tk.Toplevel(parent)
+        register_window(self._tool_windows, "add_columns", window)
         window.title(t("dialog.add_columns", name=source.name))
         window.transient(self.root)
         window.geometry("360x460")
@@ -2556,13 +3595,14 @@ class CampbellViewer:
         listbox.configure(yscrollcommand=scrollbar.set)
         buttons = ttk.Frame(window, padding=8)
         buttons.pack(side="bottom", fill="x")
+        sorter = ColumnListSort(window, listbox, available)
+        sorter.button.pack(side="top", anchor="w")
         scrollbar.pack(side="right", fill="y")
         listbox.pack(side="left", fill="both", expand=True)
-        for column in available:
-            listbox.insert("end", column)
 
         def apply() -> None:
-            chosen = [available[i] for i in listbox.curselection()]
+            selected_names = {listbox.get(i) for i in listbox.curselection()}
+            chosen = [name for name in available if name in selected_names]
             if not chosen:
                 return
             try:
@@ -2605,13 +3645,18 @@ class CampbellViewer:
             if logger in {"BM", "BRAS"}:
                 data = data.replace(["6999", "-6999", "7999", "-7999", "NAN", "INF"], float("nan"))
             self.data, self.source, self.logger, self.location, self.page = data, source, logger, location, 0
+            self.station_constants_file = station_constants_path(logger, location, STATION_CONSTANTS_DIR)
+            self.station_logger_defaults_file = station_defaults_path(logger, STATION_CONSTANTS_DIR)
+            self._notified_station_fallbacks.clear()
+            self._station_profile_notified = False
+            self._restore_definition_choice()
             self.data2_page = 0
             self.removed_columns = set()
             self._data_changed = False
-            self.root.title(f"Campbell Sci | {source.name}")
             self.file_label.configure(text=source.name)
             self.status.set(t("status.rows_logger", rows=f"{len(data):,}", logger=logger))
             self._populate_tabs()
+            self.root.after(200, self._notify_station_fallbacks)
             self._last_selected_tab = self.notebook.select()
         except Exception as exc:
             messagebox.showerror("Campbell Sci", str(exc), parent=self.root)

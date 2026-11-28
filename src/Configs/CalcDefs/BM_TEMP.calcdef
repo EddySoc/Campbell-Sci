@@ -1,0 +1,7 @@
+# name;formula
+# Excel-achtige formules. Kolommen: [Kolomnaam].
+LeafT;LEAFT([IR_R_R_Avg])
+Dauwpunt 02m;DewPoint([Temp_02_m_Avg],[R_H_02_m_Avg])
+Dauwpunt 24m;DewPoint([Temp_24_m_Avg],[R_H_24_m_Avg])
+Dauwpunt 40m;DewPoint([Temp_40_m_Avg],[R_H_40_m_Avg])
+ETo Calc;ETO_FAO56([Temp_02_m_Avg]; [R_H_02_m_Avg]; [Wind_40_m]; [Total_Net_Avg]; [H_Flux_1_Avg]; 40; 16) * 1800

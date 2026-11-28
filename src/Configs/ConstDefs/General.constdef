@@ -1,0 +1,9 @@
+# Algemene constanten; beschikbaar voor alle stations.
+# Molecuulmassa's (g/mol)
+CO @ Luchtkwaliteit = 28.01
+CO2 @ Luchtkwaliteit = 44.01
+NO @ Luchtkwaliteit = 30.01
+NO2 @ Luchtkwaliteit = 46.01
+O3 @ Luchtkwaliteit = 48.00
+SO₂ @ Luchtkwaliteit = 64.07
+NH3 @ Luchtkwaliteit = 17.03

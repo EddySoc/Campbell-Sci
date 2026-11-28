@@ -1,0 +1,38 @@
+[
+  {
+    "name": "Temp Day Min",
+    "column": "Temp_02_m_Avg",
+    "period": "day",
+    "aggregation": "min"
+  },
+  {
+    "name": "Temp Day Max",
+    "column": "Temp_02_m_Avg",
+    "period": "day",
+    "aggregation": "max"
+  },
+  {
+    "name": "Temp Day Mean",
+    "column": "Temp_02_m_Avg",
+    "period": "day",
+    "aggregation": "mean"
+  },
+  {
+    "name": "Temp Week Min",
+    "column": "Temp_02_m_Avg",
+    "period": "week",
+    "aggregation": "min"
+  },
+  {
+    "name": "Temp Week Max",
+    "column": "Temp_02_m_Avg",
+    "period": "week",
+    "aggregation": "max"
+  },
+  {
+    "name": "Temp Week Mean",
+    "column": "Temp_02_m_Avg",
+    "period": "week",
+    "aggregation": "mean"
+  }
+]

@@ -10,6 +10,7 @@ import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg, NavigationToolbar2Tk
 from matplotlib.figure import Figure
 
+from column_sort import ColumnComboSort, ColumnListSort
 from . import data_analysis as da
 from . import model_store, regression, time_series, validation
 from .model_core import ModelSpec
@@ -97,12 +98,12 @@ class ModellingWindow(tk.Toplevel):
         holder = ttk.Frame(parent)
         holder.pack(fill="both", expand=True)
         box = tk.Listbox(holder, selectmode=mode, exportselection=False, height=height, width=34)
+        sorter = ColumnListSort(parent, box, self.labels)
+        sorter.button.pack(anchor="w", before=holder)
         bar = ttk.Scrollbar(holder, orient="vertical", command=box.yview)
         box.configure(yscrollcommand=bar.set)
         bar.pack(side="right", fill="y")
         box.pack(side="left", fill="both", expand=True)
-        for label in self.labels:
-            box.insert("end", label)
         return box
 
     @staticmethod
@@ -119,14 +120,26 @@ class ModellingWindow(tk.Toplevel):
         widget.configure(state="disabled")
 
     def _selected(self, box: tk.Listbox, minimum: int = 1) -> list[str]:
-        keys = [self._key(box.get(i)) for i in box.curselection()]
+        selected = {box.get(i) for i in box.curselection()}
+        keys = [self._key(label) for label in self.labels if label in selected]
         if len(keys) < minimum:
             raise ValueError(t("addon.modelling.select_at_least_variable_s", minimum=minimum))
         return keys
 
     def _combo(self, parent: tk.Misc, values: list[str] | None = None, width: int = 32) -> ttk.Combobox:
-        box = ttk.Combobox(parent, values=self.labels if values is None else values, state="readonly", width=width)
+        if values is None:
+            return self._column_combo(parent, self.labels, width)
+        box = ttk.Combobox(parent, values=values, state="readonly", width=width)
         box.pack(fill="x", pady=(0, 6))
+        return box
+
+    def _column_combo(self, parent: tk.Misc, values: list[str], width: int = 32) -> ttk.Combobox:
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=(0, 6))
+        box = ttk.Combobox(row, values=values, state="readonly", width=width)
+        sorter = ColumnComboSort(row, box, values)
+        sorter.button.pack(side="right")
+        box.pack(side="left", fill="x", expand=True)
         return box
 
     def _tab(self, title: str) -> ttk.Frame:
@@ -445,7 +458,7 @@ class ModellingWindow(tk.Toplevel):
         self.ph_params_frame = ttk.LabelFrame(side, text=t("addon.modelling.parameters"), padding=6)
         self.ph_params_frame.pack(fill="x", pady=8)
         ttk.Label(side, text=t("addon.modelling.measured_variable_to_compare_with_optional")).pack(anchor="w")
-        self.ph_target = self._combo(side, [""] + self.labels, 38)
+        self.ph_target = self._column_combo(side, [""] + self.labels, 38)
         self._button(side, t("addon.modelling.apply_model"), self._phys_apply)
         self.ph_text = self._output(main, 6)
         self.ph_plot = PlotPanel(main)
@@ -467,8 +480,7 @@ class ModellingWindow(tk.Toplevel):
         self._ph_input_boxes, self._ph_param_entries = {}, {}
         for key, label, unit in model.inputs:
             ttk.Label(self.ph_inputs_frame, text=t(label) + f" [{unit}]").pack(anchor="w")
-            box = ttk.Combobox(self.ph_inputs_frame, values=self.labels, state="readonly", width=38)
-            box.pack(fill="x", pady=(0, 4))
+            box = self._column_combo(self.ph_inputs_frame, self.labels, 38)
             self._ph_input_boxes[key] = box
         for key, label, default in model.params:
             self._ph_param_entries[key] = self._entry(self.ph_params_frame, t(label), f"{default:g}", 10)
@@ -553,6 +565,8 @@ class ModellingWindow(tk.Toplevel):
         box = ttk.LabelFrame(side, text=t("addon.modelling.sensitivity_analysis"), padding=6)
         box.pack(fill="x", pady=(10, 0))
         self.sim_variable = ttk.Combobox(box, state="readonly", width=34)
+        self.sim_variable_sort = ColumnComboSort(box, self.sim_variable, [])
+        self.sim_variable_sort.button.pack(anchor="w")
         self.sim_variable.pack(fill="x", pady=(0, 4))
         self.sim_sweep_mode = ttk.Combobox(box, values=self._mode_labels(), state="readonly", width=20)
         self.sim_sweep_mode.current(0)
@@ -577,7 +591,8 @@ class ModellingWindow(tk.Toplevel):
         self._sim_rows = {}
         if self.model is None:
             ttk.Label(self.sim_rows_frame, text=t("addon.modelling.build_or_choose_a_model_first")).pack(anchor="w")
-            self.sim_variable.configure(values=[])
+            self.sim_variable_sort.set_values([])
+            self.sim_variable.set("")
             return
         for variable in self.model.inputs:
             row = ttk.Frame(self.sim_rows_frame)
@@ -590,8 +605,11 @@ class ModellingWindow(tk.Toplevel):
             value.insert(0, "0")
             value.pack(side="left")
             self._sim_rows[variable] = (mode, value)
-        self.sim_variable.configure(values=self.model.inputs)
-        self.sim_variable.current(0)
+        self.sim_variable_sort.set_values(self.model.inputs)
+        if self.model.inputs:
+            self.sim_variable.set(self.model.inputs[0])
+        else:
+            self.sim_variable.set("")
 
     def _sim_scenario(self) -> dict[str, tuple[str, float]]:
         scenario = {}

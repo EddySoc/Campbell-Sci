@@ -1,12 +1,6 @@
-# Eigen functies en constanten (worden voor alle loggers geladen)
-# Constante:  NAAM @ Groep = waarde of formule
+# Eigen functies (worden voor alle loggers geladen)
 # Functie:    NAAM(param1; param2) @ Groep = formule   (parameters als [param1] of param1)
 # Ingebouwd voor de zon: SUNUP(breedte; lengte; utc), SUNDOWN(...), STEP(), UUR()
-
-# Locatie van de meettoren: pas aan! UTC = tijdverschil van de logger-tijd met UTC in uren.
-LAT @ Meteo = 52.2912
-LON @ Meteo = 4.49182
-UTC @ Meteo = 1
 
 # Bladtemperatuur uit de uitgaande infraroodstraling.
 LEAFT(Radiation) @ Meteo = ([Radiation] / 0.0000000567) ^ 0.25 - 273.15
@@ -101,15 +95,6 @@ WindKmh(Speed) @ Meteo = [Speed] * 3.6
 WindBeaufort(Speed) @ Meteo = ([Speed] / 0.836) ^ 1.5
 
 # Luchtkwaliteit =======================================================================================================
-# MW waarden
-CO @ Luchtkwaliteit = 28.01
-CO₂ @ Luchtkwaliteit = 44.01
-NO @ Luchtkwaliteit = 30.01
-NO₂ @ Luchtkwaliteit = 46.01
-O₃ @ Luchtkwaliteit = 48.00
-SO₂ @ Luchtkwaliteit = 64.07
-NH₃ @ Luchtkwaliteit = 17.03
-
 # ppm naar mg/m3
 PPMtoMG(PPM;MW;Pressure;T) @ Luchtkwaliteit = [PPM] * [MW] * [Pressure] / (8.314 * ([T] + 273.15)) * 0.001
 

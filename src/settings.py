@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import tempfile
 
 _SETTINGS_FILE = Path.home() / ".campbell_sci_viewer" / "settings.json"
+_COLOR_RULES_FILE = Path.home() / ".campbell_sci_viewer" / "color_rules.json"
 
 
 def _load() -> dict:
@@ -49,3 +52,80 @@ def get_auto_scale_y() -> bool:
 
 def set_auto_scale_y(enabled: bool) -> None:
     _update("auto_scale_y", bool(enabled))
+
+
+def _definition_settings() -> dict:
+    try:
+        data = json.loads(_SETTINGS_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("Settings must be a JSON object")
+    choices = data.get("definition_sets", {})
+    if not isinstance(choices, dict) or any(
+        not isinstance(key, str) or not isinstance(value, str) for key, value in choices.items()
+    ):
+        raise ValueError("Invalid definition set choices")
+    return data
+
+
+def get_definition_set(logger: str) -> str | None:
+    return _definition_settings().get("definition_sets", {}).get(logger.upper())
+
+
+def _save_definition_settings(data: dict) -> None:
+    _SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=_SETTINGS_FILE.parent,
+                                         delete=False) as handle:
+            temporary = handle.name
+            json.dump(data, handle, ensure_ascii=False, indent=2)
+        os.replace(temporary, _SETTINGS_FILE)
+    finally:
+        if temporary is not None and os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def set_definition_set(logger: str, path: Path | None) -> None:
+    data = _definition_settings()
+    choices = data.setdefault("definition_sets", {})
+    choices[logger.upper()] = str(path.resolve()) if path is not None else ""
+    _save_definition_settings(data)
+
+
+def update_definition_set_paths(previous: Path, current: Path | None) -> None:
+    data = _definition_settings()
+    choices = data.get("definition_sets", {})
+    previous_name = os.path.normcase(str(previous.resolve()))
+    updated = False
+    for logger, value in choices.items():
+        if value and os.path.normcase(str(Path(value).resolve())) == previous_name:
+            choices[logger] = str(current.resolve()) if current is not None else ""
+            updated = True
+    if updated:
+        _save_definition_settings(data)
+
+
+def load_color_rules() -> dict:
+    try:
+        data = json.loads(_COLOR_RULES_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("Color rules must be a JSON object")
+    return data
+
+
+def save_color_rules(rules: dict) -> None:
+    _COLOR_RULES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=_COLOR_RULES_FILE.parent,
+                                         delete=False) as handle:
+            temporary = handle.name
+            json.dump(rules, handle, ensure_ascii=False, indent=2)
+        os.replace(temporary, _COLOR_RULES_FILE)
+    finally:
+        if temporary is not None and os.path.exists(temporary):
+            os.unlink(temporary)

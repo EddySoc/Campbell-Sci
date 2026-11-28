@@ -1,31 +1,38 @@
 # Campbell Sci Viewer
 
 ## Opening a data file
-Use Open Data to open a Campbell .dat file (TOA5 and TOACI1) or a general .csv/.txt measurement file. For general files the first line must contain the column names; the delimiter (comma, semicolon, tab) and decimal comma are detected automatically, and the column with dates/times is used as the time axis. A chart is created per numeric column; use the LogDef Editor and a `<filename start>.logdef` to compose your own charts. The viewer picks the chart configuration based on the logger name (start of the file name) and, if present, the location code.
+Use Open Data to open a Campbell .dat file (TOA5 and TOACI1) or a general .csv/.txt measurement file. For general files the first line must contain the column names; the delimiter (comma, semicolon, tab) and decimal comma are detected automatically, and the column with dates/times is used as the time axis. A chart is created per numeric column; use the LogDef Editor and a `<filename start>.chtdef` to compose your own charts (`.logdef` files are still read). The viewer picks the chart configuration based on the logger name (start of the file name) and, if present, the location code. In `WX_GRIM_2025_...dat`, `GRIM` is the location code: `WX_GRIM.chtdef` is checked first, then `WX.chtdef`. The timestamp after the location code does not affect definition lookup.
 
 ## Viewing charts
 The Data tab shows the loaded measurements. The Calc tab shows the columns calculated by the formulas. The other tabs show charts from the matching .logdef configuration. Tab colors help recognise charts by subject, for example yellow for sun and blue for precipitation.
-Scroll through the tabs using the arrows or the mouse wheel over the tab strip.
+When the tabs do not all fit, scroll using the arrows or the mouse wheel over the tab strip. When they fit, the tab strip stays in place.
 
 ## Pivot tables
 Open Pivot Editor and choose a source column from Data or Calc, an aggregation and a period: 15 seconds, 30 seconds, 1, 5, 10, 15 or 30 minutes, hour, day, week, month or year. Timestamps are at the start of each period; weeks start on Monday. Give every column a unique name. The Pivot tab shows the columns of the selected period. Use Pivot Formulas to create formulas on that same time basis.
 Use Up and Down to change the order of the Pivot columns.
+Select multiple Pivot columns with Shift or Ctrl to remove them together. The next remaining column is selected, or the previous one if there is no next one. The editing fields retain the last edited column; moving is available only for one selected column.
 Pivot columns are available in LogDef Editor. Measurements and Pivot series can share a time chart while each keeps its own timestamps. Scatter charts combine only exactly matching timestamps. Definitions are stored in Configs/Pivotdefs and Pivot formulas in Configs/PivotFormuladefs.
 
 ## Editing and saving data
 Double-click a cell in the Data tab, or press Enter, F2 or just start typing, to change the value. Enter confirms and moves the cursor to the cell below. Select several cells with the mouse (click and drag) or with Shift plus click or the arrow keys; the selected cells are highlighted. Delete clears the selection. Use Save to store the modified data as a new .dat file; the original file is not overwritten.
 The Calc tab supports the same selection and Ctrl+C to copy, but is read-only.
 Enter the full column title in Find column and press Enter or Go to. The table scrolls to the column, or displays a message if it does not exist. This works in Data, Calc and the selected Pivot period; matching is case-insensitive.
+Enable Sort alphabetically next to a column selector to find names more easily. Selections are preserved and disabling it restores the original order. In Manage columns the move buttons are disabled while the list is sorted; sorting does not change the actual column order.
+Use Conditional colors in Data, Calc and Pivot to set a lower limit, upper limit and three text colors for each column. Right-click a column header to open that column's rule. In Data, you can also right-click a cell and choose Conditional colors from the context menu; in Calc and Pivot, right-clicking a cell opens the rule directly. Values below or above the limits use the outer colors; values equal to a limit use the middle color. Empty and nonnumeric values are unchanged. Remove disables the rule for the selected column. Settings are saved per logger, location, sheet and Pivot period in `.campbell_sci_viewer/color_rules.json` in your home directory.
+With only one limit, values below it use the first color and values at or above it use the middle color. The third color is not used.
 
 ## Changing charts and configurations
-Open LogDef Editor to compose charts and to load, edit and save a .logdef file. Logger configurations are stored in Configs/Logdefs. If the file name contains a location code, a configuration for that logger and location is searched first; otherwise the general logger configuration is used.
-Save writes an existing configuration directly, closes the editor and refreshes the charts. For a new configuration, choose a file first. Use Save as to choose another name or location; only the active configuration for the data file is applied.
+Open LogDef Editor to compose charts and load, edit and save a .chtdef file. Without a previous choice, the default logger and location configuration is used, or the general logger configuration if none exists. Choose Manage Definition Sets and select a set with Load. The choice is remembered per logger, including after restarting or opening another file from the same logger. Choose No definition set for automatic charts of raw columns except TIMESTAMP and RECORD, without set formulas or pivots. Select a set to edit formulas and pivots; you can also create a new set with LogDef Editor. Add copies a selected set; Rename also updates associated files and remembered choices; Delete removes the set and its associated files and changes remembered references to No definition set. The current choice appears in the window title. If a remembered set is missing, a warning is shown and raw columns are displayed.
+Select multiple charts with Shift or Ctrl to remove them together. The next remaining chart is selected, or the previous one if there is no next one. The editing fields retain the last edited chart; moving is available only for one selected chart. Removing selected chart columns likewise selects the next remaining column.
+Save also saves the last applied formulas, pivots, pivot formulas and custom functions as one set and activates it. Use Save as to make a copy with a different name; the old set remains. A copy in another location needs a different name because associated files are linked by name. Existing other definitions are replaced only after confirmation. Apply changes in the individual editors before saving the set.
+The .chtdef is stored in Configs/ChtDefs. Files in Configs/CalcDefs, Configs/Pivotdefs and Configs/PivotCalcDefs/<period> use the same set name. Each set's functions and catalog are in Configs/Functiedefs/<SETNAME>.
 Choose Grouped bars to display series side by side for each timestamp. Choose Min-mean-max bars for a bar spanning minimum to maximum: add exactly three columns one at a time in the order minimum, mean, maximum. The mean is also marked. The columns must share a time basis and values must satisfy minimum ≤ mean ≤ maximum. Negative values are supported. The time column is added automatically; the existing bar chart is unchanged.
 The dark zero line makes negative values visible. A Pivot mean is the average of all available measurements in the period, not the average of only the minimum and maximum.
-Use the Up and Down buttons below the selected columns to change their order.
+Use the Up and Down buttons below the selected columns to change their order. In a line chart, double-click a selected column to choose its line color. If no color is set, the app chooses one automatically; use Automatic color to clear a custom color.
 For a scatter chart select exactly two columns: first Y (vertical), then X (horizontal). A secondary Y axis is not needed. Enable Linear trendline to show the regression line, equation and R². The line uses all valid X/Y points; at least two distinct X values are required. R² is undefined for constant Y. Existing scatter charts keep their axes.
+For renamed headers, select a chosen axis and use Add alternative to add selected available columns. Edit names also lets you enter missing or older names and change their order, separated by commas. The first available name is used for the entire axis; missing values are not filled from alternatives. If no name for an axis exists, the chart is skipped with a warning. In the .chtdef file, alternatives for an axis are separated by |, for example temp|temp1|temp2,reference.
 For a wind rose the first column is the wind direction. If you add extra columns (concentrations, for example NO and NO2), each wind sector shows the mean concentration for winds from that direction, as grouped bars. The columns may come from Data, Calc or Pivot; if direction and concentration are Pivot columns they must use the same period.
-Charts that cannot be built (for example because their columns contain no data or were removed) are not shown; one message lists all of them.
+In a line chart, a series without plottable data is skipped when other series in that chart have data. Charts that cannot be built at all are not shown; other charts remain visible. One compact message names the definition file and groups columns without data under each affected tab.
 
 ## Adding and managing columns
 Open Manage columns and press Add to add columns from another file of the same measurement period (for example IM_, WX_ or PA_ columns to a BM_ file). Choose the file and then the columns. The files are matched on identical timestamps; if no timestamp matches at all, a message is shown and nothing is added. Duplicate column names are prefixed with the logger name (for example IM_T).
@@ -43,6 +50,7 @@ Choose the language with the selector at the right of the toolbar; the choice is
 
 ## Formulas and custom functions
 Open Formula Editor to add calculated columns to the measurement data. Give each calculation a name and write the formula in the formula field. Test formula checks the formula; Save and apply calculates the column and adds it to the data.
+Select multiple formulas with Shift for a contiguous range or Ctrl for individual formulas, then choose Remove. After removal the next remaining formula is selected, or the previous one if there is no next one. When multiple formulas are selected, the last edited formula remains in the editing fields; moving is available only for a single selected formula. Use Save and apply to make the change permanent.
 
 ### Writing formulas
 Refer to an existing column with the column name between square brackets, for example `[Temp_02_m_Avg] * 1.8 + 32`. Double-click a column in the column list to insert it. All columns of the Data and Calc sheets are always available.
@@ -53,7 +61,10 @@ Use a decimal point for decimals. Double-clicking a function inserts it as `FUNC
 
 The usual operators are `+`, `-`, `*`, `/`, `^` (power) and `%` (remainder). Comparisons such as `>`, `>=`, `<`, `<=`, `=` and `<>` can be used in conditions. `AND`, `OR` and `NOT` combine conditions; `TRUE` and `FALSE` are available as logical values. `PI` is the constant pi. Formulas are calculated per measurement row.
 
-Formulas are stored in `Configs/Formuladefs` in files of the form `name;formula`. The editor first uses a file for the logger and location (`LOGGER_LOCATION.formuladef`) if it exists, otherwise the general logger file (`LOGGER.formuladef`). For logger code BRAS, `BM.formuladef` is the fallback. The order in the editor is the calculation order: a formula can use columns from earlier formulas. Use Up and Down to change that order.
+Formulas are stored in `Configs/Formuladefs` in files of the form `name;formula`. For the default set, the editor first uses a file for the logger and location (`LOGGER_LOCATION.formuladef`) if it exists, otherwise the general logger file (`LOGGER.formuladef`). For logger code BRAS, `BM.formuladef` is the fallback. A selected definition set uses only its own file. The order in the editor is the calculation order: a formula can use columns from earlier formulas. Use Up and Down to change that order.
+
+### Measurement units
+SI units are used worldwide in scientific work. Specific scientific functions expect the units documented for that function, for example °C and m/s for ETo. Check the units and time intervals of measurement data and constants, even when the file specifies a unit: a label can be incorrect. The app does not automatically check or convert measurement units. First convert different units using a formula, for example `([Temperature_F] - 32) * 5 / 9` for °F to °C. General arithmetic formulas use the numbers supplied; check the resulting unit yourself.
 
 ### Built-in functions
 In the data a row is one measurement moment and a column is one quantity. Separate multiple arguments with commas or semicolons.
@@ -70,7 +81,7 @@ Dutch aliases are available: `SOM` (SUM), `AFTREKKEN` (SUBTRACT), `VERMENIGVULDI
 Use pivots for daily minima, maxima, sums and means; DAGMIN, DAGMAX, DAGSOM and DAGGEM and their English aliases have been removed. Manually migrate older formulas and custom definitions using them. For sunshine duration, calculate `ZONINTERVAL([Solar_Rad_Avg])` per measurement, sum that column in a daily pivot, and optionally use `ZONPERCENTAGE([Uren_Zon])` in a daily pivot formula. Existing external configuration files are not automatically replaced on upgrade.
 
 ### Custom functions and constants
-The Edit custom functions... button opens `Configs/Functiedefs/Functies.funcdef`. Custom definitions are loaded for all loggers. Put the group after `@` on each definition. Use parameters in the formula as `parameter1` or `[parameter1]`. Examples:
+The Edit custom functions... button opens `Functies.funcdef` in the active set's function folder. Put the group after `@` on each definition. Use parameters in the formula as `parameter1` or `[parameter1]`. Examples:
 
 `FACTOR @ Maths = 1.8`
 
@@ -78,13 +89,27 @@ The Edit custom functions... button opens `Configs/Functiedefs/Functies.funcdef`
 
 Double-click a function in the function list to insert it with brackets; the cursor is placed between the brackets. Custom constants are inserted without brackets. Custom functions can use built-in functions and constants. Names of built-in functions and constants cannot be redefined.
 
+### Station-specific constants
+Station values such as `LAT`, `LON`, `UTC` and `Elevation` are stored in `Configs/StationDefs/<LOGGER>_<LOCATION>.stationdef`. Open Station constants in the Calculus editor to manage and save them. For `WX_WIJ.dat`, values from `WX_WIJ.stationdef` take priority; missing values come from `WX.stationdef` and then `Defaults.stationdefault`. If the station file is missing, the app warns and uses logger defaults. A legacy `<LOGGER>.stationdefault` remains in use until `<LOGGER>.stationdef` exists. Use **Manage station defaults** to edit shared and logger defaults; saving logger defaults creates the new `.stationdef` file. **Use station defaults** copies all displayed defaults into station values, replacing existing values; station values without a default are preserved. Clear local value restores fallback behavior for the selected constant.
+
+General constants, such as molecular weights `CO2` and `O3`, are stored separately in `Configs/ConstDefs/General.constdef`. Use General constants in the Calculus editor to edit this file. `Configs/Functiedefs/Functies.funcdef` contains functions only.
+
 Choose visible functions... controls the list without changing which functions can be evaluated. Saving custom functions automatically updates the catalog: new functions are added, deleted ones removed, and group changes followed. Existing definitions without a group still work; saving assigns their existing group or Other. A new group initially receives a gray color.
 
-Colors, ordering and visibility are defined in `Configs/Functiedefs/Functieoverzicht.def` (JSON). Each group has a `name`, `color` as `#RRGGBB`, and a `functions` list with `name` and `visible` (true or false) per function. Change a custom function's group in the .funcdef, not the catalog. Reopen the editor after manual changes outside the app.
+Colors, ordering and visibility are defined in `Functieoverzicht.def` (JSON) in the active set's function folder. Each group has a `name`, `color` as `#RRGGBB`, and a `functions` list with `name` and `visible` (true or false) per function. Change a custom function's group in the .funcdef, not the catalog. Reopen the editor after manual changes outside the app.
 
 `LEAFT(radiation)` is in the Meteo group and calculates leaf temperature. The `Leaf T.` column is no longer added automatically: add a calculated column named `Leaf T.` with `LEAFT([IR_R_R_Avg])` when needed, for example by existing charts.
 
 `DauwPunt(temperature; relative_humidity)` calculates dew point using the Magnus formula. Supply temperature in degrees Celsius and relative humidity as a percentage, for example `DauwPunt([Temperature]; [RH])`.
+
+### ETo from half-hour measurements
+In Formula Editor, create for example `ETo_calculated` with `ETO_FAO56([Temperature]; [RH]; [Wind]; [NetRadiation]; [SoilHeat]; 2; 10)`. Replace the column names with your own measurement columns; double-click them in the column list. The last two numbers are examples: wind measurement height above ground and site elevation above sea level, both in metres. Columns can also be used for these arguments.
+
+Provide mean air temperature at 2 m (°C), relative humidity (%), wind speed (m/s), net radiation (W/m²) and soil heat flux (W/m²) for the same half hour. Net radiation is positive towards the surface; soil heat flux is positive into the soil. Reverse the sign of a measurement if necessary. Soil heat flux should represent the surface flux; a plate at depth may require a storage correction. Wind is converted to 2 m using the FAO wind profile equation; differing terrain or large measurement heights may introduce additional uncertainty.
+
+This is the FAO-56 short-interval Penman-Monteith equation for a reference grass surface. The result is the mean rate in mm/s, not the half-hour total in mm. Missing measurements produce a missing result; invalid inputs produce an error. Negative results are retained and can indicate condensation.
+
+Optionally create a second formula `[ETo_calculated] - [ETo]` for the difference from the logger. Compare matching intervals and units only: the logger value must also be a half-hour mean in mm/s. Different methods, sign conventions or measurement surfaces can cause differences. See [FAO-56 chapter 4](https://www.fao.org/4/x0490e/x0490e08.htm).
 
 ## Context menus
 Context menus are available by right-clicking in the Data tab, the Calc tab or a chart tab.

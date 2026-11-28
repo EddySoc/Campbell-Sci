@@ -52,14 +52,19 @@ The **Calc** tab is read-only, but its values can be selected and copied with
 Ctrl+C.
 
 Use **LogDef Editor** to create or edit chart configurations. They are stored
-in `Configs/Logdefs`. The viewer first looks for a logger-and-location
+in `Configs/ChtDefs`. The viewer first looks for a logger-and-location
 configuration, then a logger-wide configuration. A graph is split by height
-only when `Hoogte` is explicitly included in that graph's `.logdef`; add
+only when `Hoogte` is explicitly included in that graph's `.chtdef`; add
 `@secondary` to a measurement column to plot it on the second Y axis.
 **Save** closes the editor and refreshes charts immediately; existing files are
 saved directly, while new configurations require a file choice. **Save as**
 remains available, but a file outside the active logger/location configuration
 is not automatically applied.
+
+Release builds include shared menus, help, languages, functions and general
+constants, but no chart, formula, pivot or station-specific definitions. A new
+release therefore starts without preset definition sets; existing `Configs`
+files beside an installed executable are preserved.
 
 **LogDef Editor**
 
@@ -136,10 +141,23 @@ are also available. Open the in-app Help for the full function reference and
 examples.
 
 Use **Edit custom functions...** to edit `Configs/Functiedefs/Functies.funcdef`.
+General constants are stored separately in `Configs/ConstDefs/General.constdef`.
+Station-varying values have fallbacks in
+`Configs/StationDefs/Defaults.stationdefault` and per-station overrides in
+`Configs/StationDefs/<LOGGER>_<LOCATION>.stationdef`; edit them from the
+Calculus editor. Logger defaults in
+`Configs/StationDefs/<LOGGER>.stationdefault` override shared defaults.
+Use **Manage station defaults...** to edit them. **Use station default** copies
+the selected default into the station value; **Clear local value** restores
+fallback behavior. `Functies.funcdef` contains functions only.
 Use **Edit function catalog...** to edit function groups, colors and visibility.
-Both text editors provide case-insensitive search with Previous/Next navigation
-and Ctrl+F. Formulas and custom functions are stored in `Configs/Formuladefs`
-and `Configs/Functiedefs`.
+The function and catalog editors provide case-insensitive search with
+Previous/Next navigation and Ctrl+F. Chart definitions use `.chtdef`; formulas in `Configs/CalcDefs` and
+pivot formulas in `Configs/PivotCalcDefs` use `.calcdef`. Existing `.caldef`,
+`.formuladef`, and `.logdef` files remain supported. Files in the old formula
+folders are copied to the new folders as `.calcdef` files when no new
+counterpart exists. All custom functions are stored in one `Functies.funcdef`,
+while each definition set keeps its own `Functieoverzicht.def` catalog.
 
 **Custom functions editor**
 
@@ -214,7 +232,7 @@ from the calculations. Definitions are saved per logger and location in
 The **Pivot** tab shows columns for the selected period, with paging and
 copyable cells. **Pivot Formulas** opens a separate formula editor for that
 period; these formulas operate on the period's Pivot rows rather than on the
-original measurements and are saved in `Configs/PivotFormuladefs`. Pivot columns
+original measurements and are saved in `Configs/PivotCalcDefs`. Pivot columns
 can be reordered with **Up** and **Down** in Pivot Editor. Column names
 must be unique across Data, Calc and all Pivot periods. Pivot and Pivot-formula
 columns are available in LogDef Editor. Line and bar charts use each series'

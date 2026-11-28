@@ -1,0 +1,5 @@
+# Station constants: NAME = numeric value
+ELEVATION = 28
+LAT = 50.782614
+LON = 3.935661
+UTC = 1

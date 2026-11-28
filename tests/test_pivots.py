@@ -79,7 +79,157 @@ class PivotTests(unittest.TestCase):
             calculate_pivots(self.data, 2, [self.definition()])
 
 
+class PivotEditorSelectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import tkinter as tk
+        from pivot_editor import PivotEditor
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = Path(self.directory.name) / "UNIT.pivotdef"
+        definitions = [
+            {"name": name, "column": "value", "period": "day", "aggregation": "mean"}
+            for name in ("A", "B", "C", "D", "E")
+        ]
+        save_pivots(self.path, definitions)
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.editor = PivotEditor(self.root, pd.DataFrame({"time": ["2025-01-01"], "value": [1]}),
+                                  0, self.path, lambda: None)
+        self.root.update()
+
+    def tearDown(self) -> None:
+        self.root.destroy()
+        self.directory.cleanup()
+
+    def click(self, index: int, state: int = 0) -> None:
+        box = self.editor.listbox
+        x, y, width, height = box.bbox(index)
+        box.event_generate("<ButtonPress-1>", x=x + width // 2, y=y + height // 2, state=state)
+        box.event_generate("<ButtonRelease-1>", x=x + width // 2, y=y + height // 2, state=state)
+        self.root.update()
+
+    def test_shift_removal_selects_next_and_saves(self) -> None:
+        self.click(0)
+        self.click(2, state=1)
+        self.assertEqual(self.editor.listbox.curselection(), (0, 1, 2))
+        self.assertTrue(all(button.instate(["disabled"]) for button in self.editor.move_buttons))
+        self.editor._remove()
+        self.assertEqual(self.editor.name.get(), "D")
+        self.assertEqual(self.editor.listbox.curselection(), (0,))
+        self.editor._save()
+        self.assertEqual([item["name"] for item in load_pivots(self.path)], ["D", "E"])
+
+    def test_control_selection_preserves_unremoved_edits(self) -> None:
+        self.click(0)
+        self.editor.name.set("A changed")
+        self.click(2, state=1)
+        self.click(0, state=4)
+        self.click(3, state=4)
+        self.click(2, state=4)
+        self.assertEqual(self.editor.listbox.curselection(), (1, 3))
+        self.editor._remove()
+        self.assertEqual([item["name"] for item in self.editor.definitions], ["A changed", "C", "E"])
+        self.assertEqual(self.editor.name.get(), "C")
+        self.editor._save()
+        self.assertEqual([item["name"] for item in load_pivots(self.path)], ["A changed", "C", "E"])
+
+    def test_removal_keeps_remaining_new_pivot_indices(self) -> None:
+        self.editor._add()
+        self.editor._add()
+        self.root.update()
+        self.click(1)
+        self.click(5, state=4)
+        self.assertEqual(self.editor.listbox.curselection(), (1, 5))
+        self.editor._remove()
+        self.assertEqual(self.editor.new_indices, {4})
+        self.editor._save()
+        self.assertEqual([item["name"] for item in load_pivots(self.path)], ["A", "C", "D", "E"])
+
+    def test_removing_all_keeps_blank_editor_and_saves_empty_list(self) -> None:
+        self.click(0)
+        self.click(4, state=1)
+        self.editor._remove()
+        self.assertEqual(len(self.editor.definitions), 1)
+        self.assertEqual(self.editor.column.get(), "")
+        self.root.update_idletasks()
+        self.editor._save()
+        self.assertEqual(load_pivots(self.path), [])
+
+
 class ViewerPivotTests(unittest.TestCase):
+    def test_tab_arrows_and_wheel_stay_in_bounds_after_resize(self) -> None:
+        import tkinter as tk
+        from tkinter import ttk
+        import viewer
+
+        data = pd.DataFrame({"time": ["2025-01-01"], "value": [1]})
+        data.attrs["header_row_count"] = 0
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            with patch.object(viewer, "PIVOT_DIR", path), patch.object(viewer, "PIVOT_FORMULA_DIR", path / "pivot_formulas"), \
+                    patch.object(viewer, "FORMULA_DIR", path / "formulas"), patch.object(viewer, "FUNCTION_DIR", path / "functions"), \
+                    patch.object(viewer, "load_chart_config", return_value=[]), \
+                    patch.object(viewer, "_fallback_charts", return_value=[]), \
+                    patch.object(viewer.CampbellViewer, "_configure_window", lambda self: self.root.geometry("1200x400")), \
+                    patch.object(viewer.CampbellViewer, "_apply_window_icon", lambda self: None), \
+                    patch.object(viewer.CampbellViewer, "_activate_window", lambda self: None):
+                root = tk.Tk()
+                try:
+                    app = viewer.CampbellViewer(root, data, Path("UNIT.dat"), "UNIT")
+                    root.update()
+                    bar = app.tab_canvas.master
+                    left = next(button for button in bar.winfo_children()
+                                if isinstance(button, ttk.Button) and button.cget("text") == "<")
+                    right = next(button for button in bar.winfo_children()
+                                 if isinstance(button, ttk.Button) and button.cget("text") == ">")
+                    self.assertLess(app.tab_strip.winfo_width(), app.tab_canvas.winfo_width())
+                    for _ in range(20):
+                        left.invoke()
+                    root.update()
+                    self.assertEqual(app.tab_canvas.canvasx(0), 0)
+                    for _ in range(20):
+                        right.invoke()
+                        app.tab_canvas.event_generate("<MouseWheel>", delta=120)
+                    root.update()
+                    self.assertEqual(app.tab_canvas.canvasx(0), 0)
+                    for i in range(20):
+                        app.notebook.add(ttk.Frame(app.notebook), text=f"Chart {i:02}")
+                    app._refresh_tab_strip()
+                    root.geometry("500x400")
+                    root.update()
+                    self.assertGreater(app.tab_strip.winfo_width(), app.tab_canvas.winfo_width())
+                    for _ in range(50):
+                        right.invoke()
+                    root.update()
+                    self.assertGreater(app.tab_canvas.canvasx(0), 0)
+                    max_left = app.tab_strip.winfo_width() - app.tab_canvas.winfo_width()
+                    self.assertAlmostEqual(app.tab_canvas.canvasx(0), max_left, delta=1)
+                    for _ in range(50):
+                        left.invoke()
+                    root.update()
+                    self.assertEqual(app.tab_canvas.canvasx(0), 0)
+                    for _ in range(50):
+                        right.invoke()
+                    root.geometry("3500x400")
+                    root.update()
+                    self.assertLess(app.tab_strip.winfo_width(), app.tab_canvas.winfo_width())
+                    self.assertEqual(app.tab_canvas.canvasx(0), 0)
+                    root.geometry("500x400")
+                    root.update()
+                    for _ in range(50):
+                        right.invoke()
+                    root.update()
+                    for tab in app.notebook.tabs()[4:]:
+                        widget = root.nametowidget(tab)
+                        app.notebook.forget(tab)
+                        widget.destroy()
+                    app._refresh_tab_strip()
+                    root.update()
+                    self.assertLess(app.tab_strip.winfo_width(), app.tab_canvas.winfo_width())
+                    self.assertEqual(app.tab_canvas.canvasx(0), 0)
+                finally:
+                    root.destroy()
+
     def test_move_pivots_preserves_edits_selection_and_saved_column_order(self) -> None:
         import tkinter as tk
         from pivot_editor import PivotEditor
@@ -242,6 +392,72 @@ class ViewerPivotTests(unittest.TestCase):
         app._draw_lines(fig, axes, spec, headers, one)
         self.assertEqual(len(axes.patches), 1)
 
+    def test_secondary_zero_axes_align_when_chart_is_created(self) -> None:
+        from matplotlib.figure import Figure
+        import viewer
+
+        app = viewer.CampbellViewer.__new__(viewer.CampbellViewer)
+        app.header_row_count = 0
+        app.pivot_columns = {}
+        app.pivot_frames = {}
+        for secondary_values in ((0, 0), (-40, -20)):
+            data = pd.DataFrame({
+                "time": ["2025-01-01", "2025-01-02"],
+                "primary": [10, 20],
+                "secondary": list(secondary_values),
+            })
+            headers = {"TIME": "time", "PRIMARY": "primary", "SECONDARY": "secondary"}
+            spec = {
+                "name": "Two sensors",
+                "type": "line",
+                "columns": ["time", "primary", "secondary@secondary"],
+                "minimum": None,
+                "maximum": None,
+            }
+            figure = Figure()
+            axes = app._draw_lines(figure, figure.add_subplot(), spec, headers, data)
+            self.assertEqual(len(axes), 2)
+            zero_positions = [
+                (0 - axis.get_ylim()[0]) / (axis.get_ylim()[1] - axis.get_ylim()[0])
+                for axis in axes
+            ]
+            self.assertAlmostEqual(zero_positions[0], zero_positions[1])
+            if secondary_values == (0, 0):
+                self.assertEqual([axis.get_ylim()[0] for axis in axes], [0, 0])
+
+    def test_chart_axes_show_units_from_toa5_header(self) -> None:
+        from matplotlib.figure import Figure
+        import viewer
+
+        app = viewer.CampbellViewer.__new__(viewer.CampbellViewer)
+        app.header_row_count = 2
+        app.pivot_columns = {}
+        app.pivot_frames = {}
+        data = pd.DataFrame({
+            "time": ["TS", "TS", "2025-01-01", "2025-01-02"],
+            "temperature": ["deg C", "Avg", 4, 5],
+            "wind": ["m/s", "Avg", 2, 3],
+        })
+        app.chart_data = data
+        headers = {str(column).upper(): str(column) for column in data.columns}
+        spec = {
+            "name": "Sensors", "type": "line",
+            "columns": ["time", "temperature", "wind@secondary"],
+            "minimum": None, "maximum": None,
+        }
+
+        figure = Figure()
+        axes = app._draw_lines(figure, figure.add_subplot(), spec, headers, data)
+        self.assertIn("[deg C]", axes[0].get_ylabel())
+        self.assertIn("[m/s]", axes[1].get_ylabel())
+
+        scatter_axes = Figure().add_subplot()
+        app._draw_scatter(
+            scatter_axes, {"columns": ["temperature", "wind"]}, headers, data,
+        )
+        self.assertIn("[m/s]", scatter_axes.get_xlabel())
+        self.assertIn("[deg C]", scatter_axes.get_ylabel())
+
     def test_editor_saves_definitions(self) -> None:
         import tkinter as tk
         from pivot_editor import PivotEditor
@@ -274,11 +490,18 @@ class ViewerPivotTests(unittest.TestCase):
                 "minimum": None, "maximum": None, "number_format": "0.0", "tab_color": ""}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
+            charts = path / "charts"
+            charts.mkdir()
+            (charts / "UNIT.chtdef").write_text(
+                "Reference;line;TIMESTAMP,value;;;0.0;\n", encoding="utf-8",
+            )
             save_pivots(path / "UNIT.pivotdef", [{"name": "daily", "column": "value", "period": "day", "aggregation": "mean"}])
-            save_formulas(path / "formulas" / "day" / "UNIT.formuladef", [{"name": "twice", "expression": "[daily] * 2"}])
-            with patch.object(viewer, "PIVOT_DIR", path), patch.object(viewer, "PIVOT_FORMULA_DIR", path / "formulas"), \
+            save_formulas(path / "formulas" / "day" / "UNIT.calcdef", [{"name": "twice", "expression": "[daily] * 2"}])
+            with patch.object(viewer, "PIVOT_DIR", path), patch.object(viewer, "LOGDEF_DIR", charts), \
+                    patch.object(viewer, "get_definition_set", return_value=None), \
+                    patch.object(viewer, "PIVOT_FORMULA_DIR", path / "formulas"), \
                     patch.object(viewer, "FORMULA_DIR", path / "calc"), patch.object(viewer, "FUNCTION_DIR", path / "functions"), \
-                    patch.object(viewer, "load_chart_config", return_value=[spec] * 8), \
+                    patch.object(viewer, "load_chart_config_file", return_value=[spec] * 8), \
                     patch.object(viewer.CampbellViewer, "_configure_window", lambda self: self.root.geometry("600x400")), \
                     patch.object(viewer.CampbellViewer, "_apply_window_icon", lambda self: None), \
                     patch.object(viewer.CampbellViewer, "_activate_window", lambda self: None):

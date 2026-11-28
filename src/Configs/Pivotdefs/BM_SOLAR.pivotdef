@@ -1,0 +1,8 @@
+[
+  {
+    "name": "Uren_Zon",
+    "column": "Zoninterval",
+    "period": "day",
+    "aggregation": "sum"
+  }
+]

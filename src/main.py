@@ -38,7 +38,7 @@ def main() -> None:
 
     try:
         prepare_external_configs()
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         messagebox.showerror(
             "Campbell Sci",
             t("err.config_dir", error=exc),

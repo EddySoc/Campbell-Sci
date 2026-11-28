@@ -1,0 +1,32 @@
+[
+  {
+    "name": "O3 halfuur",
+    "column": "AVG_O3",
+    "period": "minute30",
+    "aggregation": "median"
+  },
+  {
+    "name": "O3 Std Halfuur",
+    "column": "STD_O3",
+    "period": "minute30",
+    "aggregation": "mean"
+  },
+  {
+    "name": "SO2 Halfuur",
+    "column": "AVG_SO2",
+    "period": "minute30",
+    "aggregation": "mean"
+  },
+  {
+    "name": "NO Halfuur",
+    "column": "AVG_NO",
+    "period": "minute30",
+    "aggregation": "mean"
+  },
+  {
+    "name": "NO2 Halfuur",
+    "column": "AVG_NO2",
+    "period": "minute30",
+    "aggregation": "mean"
+  }
+]

@@ -8,9 +8,10 @@ from typing import Callable
 
 import pandas as pd
 
+from column_sort import ColumnListSort
 from formulas import (
     FormulaError, add_funcdef_groups, apply_formulas, backup_original,
-    evaluate_formula, formula_path, function_help, funcdef_header, load_formulas, load_funcdefs, macro_help,
+    evaluate_formula, formula_path, function_help, funcdef_header, load_formulas_file, load_funcdefs, macro_help,
     parse_funcdefs, save_formulas,
 )
 from function_catalog import (
@@ -18,6 +19,9 @@ from function_catalog import (
     serialize_catalog, sync_catalog,
 )
 from i18n import t
+from listbox_selection import replace_item, select_item, update_buttons
+from station_constants import load_shared_macros, load_station_macros
+from window_utils import focus_registered_window, register_window
 
 FUNCDEF_NAME = "Functies.funcdef"
 
@@ -108,20 +112,38 @@ class FormulaEditor(tk.Toplevel):
         location: str | None = None,
         on_saved: Callable[[], None] | None = None,
         function_dir: Path | None = None,
+        file_path: Path | None = None,
+        catalog_dir: Path | None = None,
+        station_constants_file: Path | None = None,
+        general_constants_file: Path | None = None,
+        station_defaults_file: Path | None = None,
+        station_constants_dir: Path | None = None,
+        station_logger_defaults_file: Path | None = None,
     ):
         super().__init__(parent)
+        self._child_windows: dict[str, tk.Toplevel] = {}
         self.title(t("formula.title"))
         self.geometry("1020x640")
         self.data = data
         self.header_rows = header_rows
         self.function_dir = Path(function_dir) if function_dir else None
+        self.station_constants_file = Path(station_constants_file) if station_constants_file else None
+        self.general_constants_file = Path(general_constants_file) if general_constants_file else None
+        self.station_defaults_file = Path(station_defaults_file) if station_defaults_file else None
+        self.station_logger_defaults_file = (
+            Path(station_logger_defaults_file) if station_logger_defaults_file else None
+        )
+        self.station_constants_dir = Path(station_constants_dir) if station_constants_dir else None
+        self.catalog_dir = Path(catalog_dir) if catalog_dir else self.function_dir
         self.macros: dict = {}
         self._load_macros()
-        self.path = formula_path(logger, location, config_dir)
+        self.path = file_path if file_path is not None else formula_path(logger, location, config_dir)
+        if self.path.suffix.casefold() in {".caldef", ".formuladef"}:
+            self.path = self.path.with_suffix(".calcdef")
         self.on_saved = on_saved
         self.headers = [str(column) for column in data.columns]
         try:
-            self.formulas = load_formulas(logger, location, config_dir)
+            self.formulas = load_formulas_file(self.path)
         except ValueError as exc:
             messagebox.showerror(t("dialog.formulas"), str(exc), parent=self)
             self.formulas = []
@@ -138,12 +160,18 @@ class FormulaEditor(tk.Toplevel):
         left = ttk.Frame(self, padding=8)
         left.pack(side="left", fill="y")
         ttk.Label(left, text=t("formula.list_title")).pack(anchor="w")
-        self.formula_list = tk.Listbox(left, width=26, exportselection=False)
+        self.formula_list = tk.Listbox(left, width=26, selectmode="extended", exportselection=False)
         self.formula_list.pack(fill="y", expand=True)
         self.formula_list.bind("<<ListboxSelect>>", self._on_select)
-        for text, command in [(t("button.add"), self._add), (t("button.remove"), self._remove),
-                              (t("button.up"), lambda: self._move(-1)), (t("button.down"), lambda: self._move(1))]:
-            ttk.Button(left, text=text, command=command).pack(fill="x", pady=1)
+        ttk.Button(left, text=t("button.add"), command=self._add).pack(fill="x", pady=1)
+        self.remove_button = ttk.Button(left, text=t("button.remove"), command=self._remove)
+        self.remove_button.pack(fill="x", pady=1)
+        self.move_buttons = [
+            ttk.Button(left, text=t("button.up"), command=lambda: self._move(-1)),
+            ttk.Button(left, text=t("button.down"), command=lambda: self._move(1)),
+        ]
+        for button in self.move_buttons:
+            button.pack(fill="x", pady=1)
 
         right = ttk.Frame(self, padding=8)
         right.pack(side="left", fill="both", expand=True)
@@ -166,6 +194,8 @@ class FormulaEditor(tk.Toplevel):
         columns_frame.pack(side="left", fill="both", expand=True)
         ttk.Label(columns_frame, text=t("formula.columns_title")).pack(anchor="w")
         self.columns_box = tk.Listbox(columns_frame, exportselection=False)
+        self.column_sort = ColumnListSort(columns_frame, self.columns_box, self.headers)
+        self.column_sort.button.pack(anchor="w")
         self.columns_box.pack(fill="both", expand=True)
         self.columns_box.bind("<Double-1>", self._insert_column)
         functions_frame = ttk.Frame(pick)
@@ -188,13 +218,28 @@ class FormulaEditor(tk.Toplevel):
         ttk.Button(bottom, text=t("formula.test"), command=self._test).pack(side="left")
         if self.function_dir:
             ttk.Button(bottom, text=t("formula.edit_functions"), command=self._edit_funcdef).pack(side="left", padx=(8, 0))
+        if self.function_dir and self.station_constants_file:
+            ttk.Button(
+                bottom,
+                text=t("station.title"),
+                command=self._edit_station_constants,
+            ).pack(side="left", padx=(8, 0))
+        if (
+            self.function_dir
+            and self.general_constants_file
+            and self.station_defaults_file
+            and self.station_constants_dir
+        ):
+            ttk.Button(
+                bottom,
+                text=t("constdef.title"),
+                command=self._edit_general_constants,
+            ).pack(side="left", padx=(8, 0))
         ttk.Button(bottom, text=t("formula.save_apply"), command=self._save).pack(side="right")
 
     def _refresh_columns(self) -> None:
         calc = [f["name"] for f in self.formulas if f["name"] and f["name"] not in self.headers]
-        self.columns_box.delete(0, "end")
-        for header in self.headers + calc:
-            self.columns_box.insert("end", header)
+        self.column_sort.set_values(self.headers + calc)
 
     def _insert_text(self, text: str, cursor_before_end: int = 0) -> None:
         self.expression.insert("insert", text)
@@ -221,26 +266,112 @@ class FormulaEditor(tk.Toplevel):
 
     def _load_macros(self) -> None:
         try:
-            self.macros = load_funcdefs(self.function_dir) if self.function_dir else {}
+            if (
+                self.function_dir
+                and self.station_constants_file
+                and self.general_constants_file
+                and self.station_defaults_file
+            ):
+                self.macros, _fallbacks = load_station_macros(
+                    self.function_dir,
+                    self.station_constants_file,
+                    self.general_constants_file,
+                    self.station_defaults_file,
+                    self.station_logger_defaults_file,
+                )
+            else:
+                self.macros = load_funcdefs(self.function_dir) if self.function_dir else {}
             self.macros_loaded = True
         except (OSError, ValueError) as exc:
-            self.macros = {}
-            self.macros_loaded = False
+            try:
+                if self.function_dir and self.general_constants_file and self.station_defaults_file:
+                    self.macros, _defaults = load_shared_macros(
+                        self.function_dir,
+                        self.general_constants_file,
+                        self.station_defaults_file,
+                        self.station_logger_defaults_file,
+                    )
+                else:
+                    self.macros = load_funcdefs(self.function_dir) if self.function_dir else {}
+                self.macros_loaded = self.function_dir is not None
+            except (OSError, ValueError):
+                self.macros = {}
+                self.macros_loaded = False
             messagebox.showerror(t("formula.own_functions"), str(exc), parent=self)
+
+    def _edit_station_constants(self) -> None:
+        if focus_registered_window(self._child_windows, "station_constants"):
+            return
+        if (
+            not self.function_dir
+            or not self.station_constants_file
+            or not self.general_constants_file
+            or not self.station_defaults_file
+        ):
+            return
+        from station_constants_editor import StationConstantsEditor
+
+        try:
+            window = StationConstantsEditor(
+                self,
+                self.station_constants_file,
+                self.function_dir,
+                self.general_constants_file,
+                self.station_defaults_file,
+                self._constants_saved,
+                station_logger_defaults_file=self.station_logger_defaults_file,
+            )
+            register_window(self._child_windows, "station_constants", window)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(t("station.title"), str(exc), parent=self)
+            return
+
+    def _edit_general_constants(self) -> None:
+        if focus_registered_window(self._child_windows, "general_constants"):
+            return
+        if (
+            not self.function_dir
+            or not self.general_constants_file
+            or not self.station_defaults_file
+            or not self.station_constants_dir
+        ):
+            return
+        from constant_definitions_editor import GeneralConstantsEditor
+
+        try:
+            window = GeneralConstantsEditor(
+                self,
+                self.general_constants_file,
+                self.function_dir,
+                self.station_defaults_file,
+                self.station_constants_dir,
+                self._constants_saved,
+            )
+            register_window(self._child_windows, "general_constants", window)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(t("constdef.title"), str(exc), parent=self)
+            return
+
+    def _constants_saved(self) -> None:
+        self._load_macros()
+        if self.macros_loaded:
+            self._fill_functions()
+        if self.on_saved:
+            self.on_saved()
 
     def _fill_functions(self) -> None:
         descriptions = {**function_help(), **macro_help(self.macros)}
         by_name = {name.upper(): (name, description) for name, description in descriptions.items()}
         try:
-            self.catalog = load_catalog(self.function_dir / CATALOG_NAME) if self.function_dir else []
+            self.catalog = load_catalog(self.catalog_dir / CATALOG_NAME) if self.catalog_dir else []
             if self.function_dir and self.macros_loaded:
                 before = [(group.name, group.color, [(entry.name, entry.visible) for entry in group.functions])
                           for group in self.catalog]
                 sync_catalog(self.catalog, list(function_help()), self.macros)
                 after = [(group.name, group.color, [(entry.name, entry.visible) for entry in group.functions])
                          for group in self.catalog]
-                if before != after:
-                    save_catalog(self.function_dir / CATALOG_NAME, self.catalog)
+                if before != after and self.catalog_dir:
+                    save_catalog(self.catalog_dir / CATALOG_NAME, self.catalog)
         except (OSError, ValueError) as exc:
             messagebox.showerror(t("formula.select_functions"), str(exc), parent=self)
             self.catalog = None
@@ -262,11 +393,16 @@ class FormulaEditor(tk.Toplevel):
                 self.functions_box.itemconfig("end", foreground=group.color)
 
     def _select_functions(self) -> None:
-        if self.catalog is None or self.function_dir is None:
+        if focus_registered_window(self._child_windows, "select_functions"):
+            return
+        catalog = self.catalog
+        catalog_dir = self.catalog_dir
+        if catalog is None or catalog_dir is None:
             return
         descriptions = {name.upper(): description for name, description in
                         {**function_help(), **macro_help(self.macros)}.items()}
         window = tk.Toplevel(self)
+        register_window(self._child_windows, "select_functions", window)
         window.title(t("formula.select_functions"))
         window.geometry("700x500")
         frame = ttk.Frame(window, padding=8)
@@ -278,7 +414,7 @@ class FormulaEditor(tk.Toplevel):
         scrollbar.pack(side="right", fill="y")
         box.pack(fill="both", expand=True)
         entries: list[FunctionEntry] = []
-        for group in self.catalog:
+        for group in catalog:
             for entry in group.functions:
                 description = descriptions.get(entry.name.upper())
                 if description is None:
@@ -296,7 +432,7 @@ class FormulaEditor(tk.Toplevel):
             for index, entry in enumerate(entries):
                 entry.visible = index in selected
             try:
-                save_catalog(self.function_dir / CATALOG_NAME, self.catalog)
+                save_catalog(self.catalog_dir / CATALOG_NAME, self.catalog)
             except OSError as exc:
                 for entry, visible in zip(entries, previous):
                     entry.visible = visible
@@ -308,8 +444,10 @@ class FormulaEditor(tk.Toplevel):
         ttk.Button(window, text=t("button.save"), command=save).pack(side="right", padx=8, pady=(0, 8))
 
     def _edit_catalog(self) -> None:
-        assert self.function_dir is not None
-        path = self.function_dir / CATALOG_NAME
+        if focus_registered_window(self._child_windows, "catalog"):
+            return
+        assert self.catalog_dir is not None
+        path = self.catalog_dir / CATALOG_NAME
         try:
             content = path.read_text(encoding="utf-8") if path.is_file() else serialize_catalog(self.catalog or [])
         except OSError as exc:
@@ -317,6 +455,7 @@ class FormulaEditor(tk.Toplevel):
             return
 
         window = tk.Toplevel(self)
+        register_window(self._child_windows, "catalog", window)
         window.title(t("formula.catalog_editor_title", name=path.name))
         window.geometry("760x520")
         ttk.Label(window, text=t("formula.catalog_editor_hint"), wraplength=730).pack(
@@ -344,9 +483,15 @@ class FormulaEditor(tk.Toplevel):
         ttk.Button(window, text=t("button.save"), command=save).pack(side="right", padx=8, pady=(0, 8))
 
     def _edit_funcdef(self) -> None:
-        assert self.function_dir is not None
-        path = self.function_dir / FUNCDEF_NAME
+        if focus_registered_window(self._child_windows, "funcdef"):
+            return
+        function_dir = self.function_dir
+        catalog_dir = self.catalog_dir
+        if function_dir is None or catalog_dir is None:
+            return
+        path = function_dir / FUNCDEF_NAME
         window = tk.Toplevel(self)
+        register_window(self._child_windows, "funcdef", window)
         window.title(t("formula.own_functions_title", name=path.name))
         window.geometry("820x520")
         line_numbers = tk.Text(
@@ -366,7 +511,7 @@ class FormulaEditor(tk.Toplevel):
         scrollbar = ttk.Scrollbar(window, orient="vertical", command=scroll_editor)
         scrollbar.pack(side="right", fill="y", padx=(0, 8), pady=8)
 
-        def sync_scroll(first: str, last: str) -> None:
+        def sync_scroll(first: float, last: float) -> None:
             scrollbar.set(first, last)
             line_numbers.yview_moveto(first)
 
@@ -388,13 +533,22 @@ class FormulaEditor(tk.Toplevel):
         def save() -> None:
             content = text.get("1.0", "end").rstrip() + "\n"
             try:
-                parse_funcdefs(content, path.name)
-                groups = load_catalog(self.function_dir / CATALOG_NAME)
+                definitions = parse_funcdefs(content, path.name)
+                for macro in definitions.values():
+                    if macro["params"] is None:
+                        raise ValueError(t(
+                            "funcdef.functions_only",
+                            name=macro["name"],
+                            source=path.name,
+                        ))
+                groups = load_catalog(catalog_dir / CATALOG_NAME)
                 group_by_name = {entry.name.upper(): group.name for group in groups for entry in group.functions}
                 content = add_funcdef_groups(content, group_by_name, t("formula.catalog_other"))
-                for other in self.function_dir.glob("*.funcdef"):
+                for other in function_dir.glob("*.funcdef"):
                     if other != path:
-                        parse_funcdefs(other.read_text(encoding="utf-8"), other.name)
+                        other_definitions = parse_funcdefs(other.read_text(encoding="utf-8"), other.name)
+                        if any(macro["params"] is None for macro in other_definitions.values()):
+                            raise ValueError(t("funcdef.functions_only", name=other.name, source=other.name))
                 path.parent.mkdir(parents=True, exist_ok=True)
                 backup_original(path)
                 path.write_text(content, encoding="utf-8")
@@ -417,8 +571,7 @@ class FormulaEditor(tk.Toplevel):
         expression = self.expression.get("1.0", "end").strip()
         expression = re.sub(r",(?=\s*\))", "", expression)
         formula["expression"] = expression[:-1].rstrip() if expression.endswith(",") else expression
-        self.formula_list.delete(self.current)
-        self.formula_list.insert(self.current, formula["name"])
+        replace_item(self.formula_list, self.current, formula["name"])
 
     def _load(self, index: int) -> None:
         self.current = index
@@ -428,14 +581,19 @@ class FormulaEditor(tk.Toplevel):
         self.expression.insert("1.0", formula["expression"])
         self.result_var.set("")
         self._refresh_columns()
-        self.formula_list.selection_clear(0, "end")
-        self.formula_list.selection_set(index)
+        select_item(self.formula_list, index)
+        self._update_selection_buttons()
+
+    def _update_selection_buttons(self) -> None:
+        update_buttons(self.formula_list, self.remove_button, self.move_buttons)
 
     def _on_select(self, _event: object) -> None:
         selection = self.formula_list.curselection()
-        if selection and selection[0] != self.current:
+        if len(selection) == 1 and selection[0] != self.current:
             self._commit()
             self._load(selection[0])
+        else:
+            self._update_selection_buttons()
 
     def _add(self) -> None:
         self._commit()
@@ -449,18 +607,21 @@ class FormulaEditor(tk.Toplevel):
         self.name_entry.select_range(0, "end")
 
     def _remove(self) -> None:
-        if self.current is None:
+        selection = self.formula_list.curselection()
+        if not selection:
             return
-        del self.formulas[self.current]
-        self.formula_list.delete(self.current)
+        self._commit()
+        for index in reversed(selection):
+            del self.formulas[index]
+            self.formula_list.delete(index)
         self.current = None
         if self.formulas:
-            self._load(min(self.formula_list.size() - 1, len(self.formulas) - 1))
+            self._load(min(selection[0], len(self.formulas) - 1))
         else:
             self._add()
 
     def _move(self, step: int) -> None:
-        if self.current is None:
+        if self.current is None or self.formula_list.curselection() != (self.current,):
             return
         self._commit()
         target = self.current + step

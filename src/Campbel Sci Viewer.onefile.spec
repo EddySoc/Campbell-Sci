@@ -5,15 +5,31 @@ from PyInstaller.utils.hooks import collect_submodules
 
 project_dir = Path(SPECPATH)
 icon_path = project_dir.parent / 'screenshots' / 'CampBell Icon.ico'
+configs_dir = project_dir / 'Configs'
+config_directories = ('Menudefs', 'Helpdefs', 'Langdefs')
+config_files = (
+    Path('Functiedefs') / 'Functies.funcdef',
+    Path('Functiedefs') / 'Functieoverzicht.def',
+    Path('ConstDefs') / 'General.constdef',
+)
+
+config_datas = []
+for directory in config_directories:
+    source = configs_dir / directory
+    if not source.is_dir():
+        raise FileNotFoundError(f'Configuration directory not found: {source}')
+    config_datas.append((str(source), str(Path('Configs') / directory)))
+for relative in config_files:
+    source = configs_dir / relative
+    if not source.is_file():
+        raise FileNotFoundError(f'Configuration file not found: {source}')
+    config_datas.append((str(source), str(Path('Configs') / relative.parent)))
 
 a = Analysis(
     [str(project_dir / 'main.py')],
     pathex=[str(project_dir)],
     binaries=[],
-    datas=[
-        (str(project_dir / 'Configs'), 'Configs'),
-        (str(icon_path), '.'),
-    ],
+    datas=[*config_datas, (str(icon_path), '.')],
     hiddenimports=collect_submodules('addons'),
     hookspath=[],
     hooksconfig={},

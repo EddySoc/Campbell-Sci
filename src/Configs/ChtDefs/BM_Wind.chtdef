@@ -1,0 +1,10 @@
+# name;type;columns;minimum;maximum;number format;tab color
+# type=windroos: first column = wind direction; optional extra columns = concentrations (mean per direction); omit the line for loggers without a windrose.
+# tab color: hex code or a readable color name
+# line columns may end with @secondary and/or @color=#RRGGBB; no color uses automatic colors
+# optional eighth field: linear (scatter trendline); legacy chart colors are migrated to columns
+# optional ninth field: legacy line color after a scatter trendline
+# scatter: separate alternative column names for each axis with |, in preference order
+Wind;line;TIMESTAMP,Wind_24_m_Avg@color=#00ff80,Wind_32_m_Avg,Wind_40_m;;;0.0;
+WindRoos;windroos;Wind_Dir_WVT;;;0.0;
+Vgl Wind 40m;scatter;Wind_40_m,Wind_40_m_old_Avg|Wind_40_m_LISA_Avg;;;0.0;;linear
