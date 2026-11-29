@@ -83,14 +83,10 @@ tab.calc=Calc
 tab.pivot=Pivot
 color_rules.title=Voorwaardelijke kleuren
 color_rules.column=Kolom
-color_rules.lower=Ondergrens
-color_rules.upper=Bovengrens (optioneel)
-color_rules.below=Kleur onder ondergrens
-color_rules.between=Kleur tussen grenzen (of vanaf grens)
-color_rules.above=Kleur boven bovengrens
-color_rules.invalid_limits=Vul geldige eindige getallen in; geef een exacte waarde of minimaal één grens op en zorg dat de ondergrens niet hoger is dan de bovengrens.
-color_rules.exact=Exacte waarde (optioneel)
-color_rules.exact_color=Kleur voor exacte waarde
+color_rules.condition=Voorwaarde {number}
+color_rules.hint=Bijv. <= 10 of 12 <= x < 13. De eerste passende voorwaarde wint.
+color_rules.fallback=Kleur voor overige getallen
+color_rules.invalid_conditions=Vul minimaal één geldige voorwaarde in, bijvoorbeeld <= 10 of 12 <= x < 13. Gebruik eindige getallen en een geldig bereik.
 color_rules.no_columns=Er zijn geen kolommen beschikbaar.
 color_rules.load_error=De kleurinstellingen konden niet worden gelezen. Corrigeer het instellingenbestand voordat je verdergaat:\n{error}
 color_rules.save_error=De kleurinstellingen konden niet worden opgeslagen:\n{error}

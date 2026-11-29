@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import csv
+from functools import lru_cache
 import json
 import math
+import operator
 from pathlib import Path
 import re
 import sys
@@ -476,6 +478,56 @@ class ColumnSearch(ttk.Frame):
         return "break"
 
 
+_COLOR_OPERATORS = {
+    "<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge,
+    "=": operator.eq, "==": operator.eq, "!=": operator.ne,
+}
+_COLOR_NUMBER = r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?"
+_COLOR_CONDITION = re.compile(rf"\s*(<=|>=|==|!=|<|>|=)\s*({_COLOR_NUMBER})\s*")
+_COLOR_RANGE = re.compile(rf"\s*({_COLOR_NUMBER})\s*(<=|<)\s*x\s*(<=|<)\s*({_COLOR_NUMBER})\s*", re.IGNORECASE)
+
+
+@lru_cache(maxsize=512)
+def _parse_color_condition(expression: str) -> tuple[tuple[str, float], ...]:
+    match = _COLOR_CONDITION.fullmatch(expression)
+    if match:
+        number = float(match.group(2).replace(",", "."))
+        if not math.isfinite(number):
+            raise ValueError("Invalid color condition")
+        return ((match.group(1), number),)
+    match = _COLOR_RANGE.fullmatch(expression)
+    if match is None:
+        raise ValueError("Invalid color condition")
+    lower = float(match.group(1).replace(",", "."))
+    upper = float(match.group(4).replace(",", "."))
+    if (not math.isfinite(lower) or not math.isfinite(upper) or lower > upper
+            or (lower == upper and (match.group(2) == "<" or match.group(3) == "<"))):
+        raise ValueError("Invalid color range")
+    return ((">=" if match.group(2) == "<=" else ">", lower), (match.group(3), upper))
+
+
+def _color_rule_for_editor(rule: dict[str, Any] | None) -> dict[str, Any]:
+    if rule and "conditions" in rule:
+        return rule
+    colors = rule["colors"] if rule else ["#C00000", "#000000", "#0066CC"]
+    conditions = [
+        {"expression": "", "color": "#7030A0" if rule else colors[0]},
+        {"expression": "", "color": colors[0] if rule else colors[1]},
+        {"expression": "", "color": colors[2]},
+    ]
+    fallback = None
+    if rule:
+        if rule.get("exact") is not None:
+            conditions[0] = {"expression": f'= {rule["exact"]}', "color": rule["exact_color"]}
+        if rule.get("lower") is not None:
+            conditions[1]["expression"] = f'< {rule["lower"]}'
+        if rule.get("upper") is not None:
+            conditions[2]["expression"] = f'> {rule["upper"]}'
+        if rule.get("lower") is not None or rule.get("upper") is not None:
+            fallback = colors[1]
+    return {"conditions": conditions, "fallback_color": fallback}
+
+
 def _conditional_color(value: Any, rule: dict[str, Any] | None) -> str | None:
     if rule is None or isinstance(value, (bool, np.bool_)):
         return None
@@ -485,6 +537,14 @@ def _conditional_color(value: Any, rule: dict[str, Any] | None) -> str | None:
         return None
     if not math.isfinite(number):
         return None
+    if "conditions" in rule:
+        for condition in rule["conditions"]:
+            expression = condition["expression"]
+            if expression.strip():
+                comparisons = _parse_color_condition(expression)
+                if all(_COLOR_OPERATORS[op](number, threshold) for op, threshold in comparisons):
+                    return condition["color"]
+        return rule.get("fallback_color")
     if rule.get("exact") is not None and number == rule["exact"]:
         return rule["exact_color"]
     lower = rule.get("lower")
@@ -730,6 +790,28 @@ class CampbellViewer:
         try:
             self.color_rules = load_color_rules()
             for rule in self.color_rules.values():
+                if isinstance(rule, dict) and "conditions" in rule:
+                    conditions = rule["conditions"]
+                    if not isinstance(conditions, list) or len(conditions) != 3:
+                        raise ValueError("Invalid color conditions")
+                    has_condition = False
+                    for condition in conditions:
+                        if not isinstance(condition, dict) or not isinstance(condition.get("expression"), str):
+                            raise ValueError("Invalid color condition")
+                        if not isinstance(condition.get("color"), str):
+                            raise ValueError("Invalid condition color")
+                        self.root.winfo_rgb(condition["color"])
+                        if condition["expression"].strip():
+                            _parse_color_condition(condition["expression"])
+                            has_condition = True
+                    fallback = rule.get("fallback_color")
+                    if fallback is not None:
+                        if not isinstance(fallback, str):
+                            raise ValueError("Invalid fallback color")
+                        self.root.winfo_rgb(fallback)
+                    if not has_condition:
+                        raise ValueError("No color conditions")
+                    continue
                 if (not isinstance(rule, dict) or not isinstance(rule.get("colors"), list)
                         or len(rule["colors"]) != 3):
                     raise ValueError("Invalid color rule")
@@ -1584,21 +1666,15 @@ class CampbellViewer:
         frame = ttk.Frame(window, padding=12)
         frame.pack(fill="both", expand=True)
         column_var = tk.StringVar(value=columns[selected])
-        lower = tk.StringVar()
-        upper = tk.StringVar()
-        exact_value = tk.StringVar()
+        expressions = [tk.StringVar() for _ in range(3)]
         colors = ["#C00000", "#000000", "#0066CC"]
-        exact_color = ["#7030A0"]
+        fallback_enabled = tk.BooleanVar(value=False)
+        fallback_color = ["#000000"]
         ttk.Label(frame, text=t("color_rules.column")).grid(row=0, column=0, sticky="w")
         choice = ttk.Combobox(frame, textvariable=column_var, values=columns, state="readonly", width=28)
         choice.grid(row=0, column=1, columnspan=2, sticky="ew", pady=4)
         column_sort = ColumnComboSort(frame, choice, columns)
         column_sort.button.grid(row=0, column=3, sticky="w", padx=6)
-        for row, key, variable in ((1, "lower", lower), (2, "upper", upper)):
-            ttk.Label(frame, text=t("color_rules." + key)).grid(row=row, column=0, sticky="w")
-            ttk.Entry(frame, textvariable=variable).grid(row=row, column=1, columnspan=2, sticky="ew", pady=4)
-        ttk.Label(frame, text=t("color_rules.exact")).grid(row=3, column=0, sticky="w")
-        ttk.Entry(frame, textvariable=exact_value).grid(row=3, column=1, columnspan=2, sticky="ew", pady=4)
         buttons: list[tk.Button] = []
 
         def choose_color(index: int) -> None:
@@ -1607,32 +1683,39 @@ class CampbellViewer:
                 colors[index] = chosen
                 buttons[index].configure(bg=chosen)
 
-        def choose_exact_color() -> None:
+        def choose_fallback_color() -> None:
             _rgb, chosen = colorchooser.askcolor(
-                color=exact_color[0], parent=window, title=t("color_rules.title"),
+                color=fallback_color[0], parent=window, title=t("color_rules.title"),
             )
             if chosen:
-                exact_color[0] = chosen
-                exact_color_button.configure(bg=chosen)
+                fallback_color[0] = chosen
+                fallback_button.configure(bg=chosen)
 
-        ttk.Label(frame, text=t("color_rules.exact_color")).grid(row=4, column=0, sticky="w")
-        exact_color_button = tk.Button(frame, width=12, bg=exact_color[0], command=choose_exact_color)
-        exact_color_button.grid(row=4, column=1, sticky="w", pady=3)
-
-        for index, name in enumerate(("below", "between", "above")):
-            ttk.Label(frame, text=t("color_rules." + name)).grid(row=index + 5, column=0, sticky="w")
+        for index, variable in enumerate(expressions):
+            ttk.Label(frame, text=t("color_rules.condition", number=index + 1)).grid(
+                row=index + 1, column=0, sticky="w",
+            )
+            ttk.Entry(frame, textvariable=variable).grid(
+                row=index + 1, column=1, columnspan=2, sticky="ew", pady=4,
+            )
             button = tk.Button(frame, width=12, command=lambda i=index: choose_color(i))
-            button.grid(row=index + 5, column=1, sticky="w", pady=3)
+            button.grid(row=index + 1, column=3, sticky="w", padx=6, pady=3)
             buttons.append(button)
+        ttk.Label(frame, text=t("color_rules.hint")).grid(row=4, column=0, columnspan=4, sticky="w", pady=4)
+        ttk.Checkbutton(frame, text=t("color_rules.fallback"), variable=fallback_enabled).grid(
+            row=5, column=0, columnspan=3, sticky="w",
+        )
+        fallback_button = tk.Button(frame, width=12, bg=fallback_color[0], command=choose_fallback_color)
+        fallback_button.grid(row=5, column=3, sticky="w", padx=6, pady=3)
 
         def load_selected(_event: object = None) -> None:
-            rule = self.color_rules.get(self._color_rule_key(sheet, column_var.get()))
-            lower.set(str(rule["lower"]) if rule and rule.get("lower") is not None else "")
-            upper.set(str(rule["upper"]) if rule and rule.get("upper") is not None else "")
-            exact_value.set(str(rule["exact"]) if rule and rule.get("exact") is not None else "")
-            colors[:] = rule["colors"] if rule else ["#C00000", "#000000", "#0066CC"]
-            exact_color[0] = (rule.get("exact_color") or "#7030A0") if rule else "#7030A0"
-            exact_color_button.configure(bg=exact_color[0])
+            rule = _color_rule_for_editor(self.color_rules.get(self._color_rule_key(sheet, column_var.get())))
+            for variable, condition in zip(expressions, rule["conditions"]):
+                variable.set(condition["expression"])
+            colors[:] = [condition["color"] for condition in rule["conditions"]]
+            fallback_enabled.set(rule.get("fallback_color") is not None)
+            fallback_color[0] = rule.get("fallback_color") or "#000000"
+            fallback_button.configure(bg=fallback_color[0])
             for button, color in zip(buttons, colors):
                 button.configure(bg=color)
 
@@ -1650,28 +1733,18 @@ class CampbellViewer:
             else:
                 key = self._color_rule_key(sheet, column_var.get())
                 try:
-                    exact_text = exact_value.get().strip().replace(",", ".")
-                    exact = float(exact_text) if exact_text else None
-                    low_text = lower.get().strip().replace(",", ".")
-                    high_text = upper.get().strip().replace(",", ".")
-                    if not low_text and high_text:
-                        low_text, high_text = high_text, ""
-                    low = float(low_text) if low_text else None
-                    high = float(high_text) if high_text else None
-                    if (
-                        (exact is not None and not math.isfinite(exact))
-                        or (low is not None and not math.isfinite(low))
-                        or (high is not None and not math.isfinite(high))
-                        or (low is not None and high is not None and low > high)
-                        or (exact is None and low is None)
-                    ):
+                    texts = [variable.get().strip() for variable in expressions]
+                    if not any(texts):
                         raise ValueError
+                    for text in texts:
+                        if text:
+                            _parse_color_condition(text)
                 except ValueError:
-                    messagebox.showerror(t("color_rules.title"), t("color_rules.invalid_limits"), parent=window)
+                    messagebox.showerror(t("color_rules.title"), t("color_rules.invalid_conditions"), parent=window)
                     return
                 updated[key] = {
-                    "lower": low, "upper": high, "colors": list(colors),
-                    "exact": exact, "exact_color": exact_color[0],
+                    "conditions": [{"expression": text, "color": color} for text, color in zip(texts, colors)],
+                    "fallback_color": fallback_color[0] if fallback_enabled.get() else None,
                 }
             try:
                 save_color_rules(updated)
@@ -1684,11 +1757,11 @@ class CampbellViewer:
 
         choice.bind("<<ComboboxSelected>>", load_selected)
         ttk.Button(frame, text=t("color_rules.reset_all"), command=lambda: persist(reset_all=True)).grid(
-            row=8, column=0, pady=(10, 0),
+            row=6, column=0, pady=(10, 0),
         )
-        ttk.Button(frame, text=t("button.apply"), command=persist).grid(row=8, column=1, pady=(10, 0))
-        ttk.Button(frame, text=t("button.remove"), command=lambda: persist(True)).grid(row=8, column=2, pady=(10, 0))
-        ttk.Button(frame, text=t("button.close"), command=window.destroy).grid(row=8, column=3, pady=(10, 0))
+        ttk.Button(frame, text=t("button.apply"), command=persist).grid(row=6, column=1, pady=(10, 0))
+        ttk.Button(frame, text=t("button.remove"), command=lambda: persist(True)).grid(row=6, column=2, pady=(10, 0))
+        ttk.Button(frame, text=t("button.close"), command=window.destroy).grid(row=6, column=3, pady=(10, 0))
         load_selected()
 
     def _make_cell_label(self, cursor: bool) -> tk.Label:

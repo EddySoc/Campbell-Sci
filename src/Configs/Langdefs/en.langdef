@@ -83,14 +83,10 @@ tab.calc=Calc
 tab.pivot=Pivot
 color_rules.title=Conditional colors
 color_rules.column=Column
-color_rules.lower=Lower limit
-color_rules.upper=Upper limit (optional)
-color_rules.below=Color below lower limit
-color_rules.between=Color between limits (or at and above limit)
-color_rules.above=Color above upper limit
-color_rules.invalid_limits=Enter valid finite numbers; specify an exact value or at least one limit, and the lower limit cannot exceed the upper limit.
-color_rules.exact=Exact value (optional)
-color_rules.exact_color=Color for exact value
+color_rules.condition=Condition {number}
+color_rules.hint=E.g. <= 10 or 12 <= x < 13. The first matching condition wins.
+color_rules.fallback=Color for other numbers
+color_rules.invalid_conditions=Enter at least one valid condition, for example <= 10 or 12 <= x < 13. Use finite numbers and a valid range.
 color_rules.no_columns=No columns are available.
 color_rules.load_error=The color settings could not be read. Correct the settings file before continuing:\n{error}
 color_rules.save_error=The color settings could not be saved:\n{error}

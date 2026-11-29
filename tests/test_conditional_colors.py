@@ -118,6 +118,71 @@ class ConditionalColorTests(unittest.TestCase):
         self.assertEqual(viewer._conditional_color(5, bounded), "purple")
         self.assertEqual(viewer._conditional_color(4, bounded), "black")
 
+    def test_comparison_operators_and_priority(self) -> None:
+        for expression, values in (
+            ("< 2", (True, False, False)),
+            ("<= 2", (True, True, False)),
+            ("> 2", (False, False, True)),
+            (">= 2", (False, True, True)),
+            ("= 2", (False, True, False)),
+            ("== 2", (False, True, False)),
+            ("!= 2", (True, False, True)),
+        ):
+            rule = {"conditions": [
+                {"expression": expression, "color": "red"},
+                {"expression": "", "color": "black"},
+                {"expression": "", "color": "blue"},
+            ], "fallback_color": None}
+            for value, matches in zip((1, 2, 3), values):
+                with self.subTest(expression=expression, value=value):
+                    self.assertEqual(viewer._conditional_color(value, rule), "red" if matches else None)
+        rule["conditions"][0]["expression"] = "<= -2,5e1"
+        rule["conditions"][1]["expression"] = "< 0"
+        self.assertEqual(viewer._conditional_color(-25, rule), "red")
+        self.assertEqual(viewer._conditional_color(-24, rule), "black")
+        self.assertIsNone(viewer._conditional_color("text", rule))
+        self.assertIsNone(viewer._conditional_color(float("nan"), rule))
+        self.assertIsNone(viewer._conditional_color(True, rule))
+
+    def test_legacy_rules_convert_without_changing_colors(self) -> None:
+        for lower, upper, exact in ((0, 10, 5), (0, 10, -1), (0, None, 0),
+                                    (None, 10, 11), (None, None, 5)):
+            legacy = {"lower": lower, "upper": upper, "exact": exact, "exact_color": "purple",
+                      "colors": ["red", "black", "blue"]}
+            converted = viewer._color_rule_for_editor(legacy)
+            for value in (-1, 0, 5, 10, 11):
+                with self.subTest(lower=lower, upper=upper, exact=exact, value=value):
+                    self.assertEqual(viewer._conditional_color(value, converted),
+                                     viewer._conditional_color(value, legacy))
+
+    def test_range_conditions_and_boundaries(self) -> None:
+        for expression, expected in (
+            ("12 < x < 13", (False, True, False)),
+            ("12 <= x < 13", (True, True, False)),
+            ("12 < x <= 13", (False, True, True)),
+            ("12 <= x <= 13", (True, True, True)),
+        ):
+            rule = {"conditions": [
+                {"expression": expression, "color": "red"},
+                {"expression": ">= 12", "color": "blue"},
+                {"expression": "", "color": "black"},
+            ], "fallback_color": None}
+            for value, matches in zip((12, 12.99, 13), expected):
+                with self.subTest(expression=expression, value=value):
+                    self.assertEqual(viewer._conditional_color(value, rule), "red" if matches else "blue")
+            self.assertIsNone(viewer._conditional_color(11.99, rule))
+        rule["conditions"][0]["expression"] = "-1,5e1 <= x <= -1,25e1"
+        self.assertEqual(viewer._conditional_color(-15, rule), "red")
+        self.assertEqual(viewer._conditional_color(-12.5, rule), "red")
+        self.assertIsNone(viewer._conditional_color(-12.4, rule))
+
+    def test_invalid_conditions_rejected(self) -> None:
+        for expression in ("5", ">= nan", "< inf", "< 1e999", "<= 1 + 2", "<= 1,2,3",
+                           "< 12 <", "12 < x", "12 < x < inf", "13 < x < 12",
+                           "12 < x <= 12", "12 < x < 1e999"):
+            with self.subTest(expression=expression), self.assertRaises(ValueError):
+                viewer._parse_color_condition(expression)
+
     def test_scrolling_moves_and_removes_visible_overlays(self) -> None:
         root = tk.Tk()
         root.geometry("300x180")
@@ -200,8 +265,14 @@ class ConditionalColorTests(unittest.TestCase):
                         self.assertEqual(app._show_color_rules_for_header(event, "data", app.table), "break")
                         edit.assert_called_once_with("data", app.table, "X")
                     rule = {"lower": 0.0, "upper": 10.0, "colors": ["#c00000", "#000000", "#0066cc"]}
-                    for sheet, column in (("data", "X"), ("calc", "F"), ("pivot", "P")):
-                        app.color_rules[app._color_rule_key(sheet, column)] = rule
+                    new_rule = {"conditions": [
+                        {"expression": "< 0", "color": "#c00000"},
+                        {"expression": "> 10", "color": "#0066cc"},
+                        {"expression": ">= 0", "color": "#000000"},
+                    ], "fallback_color": None}
+                    app.color_rules[app._color_rule_key("data", "X")] = rule
+                    for sheet, column in (("calc", "F"), ("pivot", "P")):
+                        app.color_rules[app._color_rule_key(sheet, column)] = new_rule
                     settings.save_color_rules(app.color_rules)
                     self.assertEqual(settings.load_color_rules(), app.color_rules)
                     for index, sheet, table, overlay in (
@@ -252,35 +323,52 @@ class ConditionalColorTests(unittest.TestCase):
                         error.assert_called_once()
                     self.assertEqual(settings.load_color_rules(), app.color_rules)
                     entries[0].delete(0, "end")
-                    entries[0].insert(0, "-2,5")
+                    entries[0].insert(0, "-2,5 <= x < -2")
                     next(child for child in frame.winfo_children()
                          if isinstance(child, ttk.Button) and child.cget("text") == viewer.t("button.apply")).invoke()
                     root.update()
-                    self.assertEqual(settings.load_color_rules()[app._color_rule_key("data", "X")]["lower"], -2.5)
+                    saved = settings.load_color_rules()[app._color_rule_key("data", "X")]
+                    self.assertEqual(saved["conditions"][0]["expression"], "-2,5 <= x < -2")
+                    self.assertEqual(viewer._conditional_color(-2.5, saved), "#7030A0")
+                    self.assertEqual(saved["fallback_color"], "#000000")
+                    self.assertEqual(viewer._conditional_color(-1, saved), "#c00000")
+                    self.assertEqual(viewer._conditional_color(0, saved), "#000000")
+                    self.assertEqual(viewer._conditional_color(11, saved), "#0066cc")
+                    reload_root = tk.Toplevel(root)
+                    try:
+                        reloaded = viewer.CampbellViewer(reload_root, data, Path("UNIT.dat"), "UNIT")
+                        self.assertIsNone(reloaded.color_rules_error)
+                        reloaded_rule = reloaded.color_rules[app._color_rule_key("data", "X")]
+                        self.assertEqual(reloaded_rule, saved)
+                        self.assertEqual(viewer._conditional_color(-2.5, reloaded_rule), "#7030A0")
+                    finally:
+                        reload_root.destroy()
                     app._edit_color_rules("data", app.table, "X")
                     window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
                     frame = next(child for child in window.winfo_children() if isinstance(child, ttk.Frame))
                     entries = [child for child in frame.winfo_children() if isinstance(child, ttk.Entry)
                                and not isinstance(child, ttk.Combobox)]
-                    self.assertEqual(entries[0].get(), "-2.5")
-                    entries[0].delete(0, "end")
-                    entries[1].delete(0, "end")
+                    self.assertEqual(entries[0].get(), "-2,5 <= x < -2")
+                    for entry in entries:
+                        entry.delete(0, "end")
                     with patch("viewer.messagebox.showerror") as error:
                         next(child for child in frame.winfo_children()
                              if isinstance(child, ttk.Button) and child.cget("text") == viewer.t("button.apply")).invoke()
                         error.assert_called_once()
-                    entries[0].insert(0, "0")
+                    entries[0].insert(0, "<= 0")
                     next(child for child in frame.winfo_children()
                          if isinstance(child, ttk.Button) and child.cget("text") == viewer.t("button.apply")).invoke()
                     root.update()
                     saved = settings.load_color_rules()[app._color_rule_key("data", "X")]
-                    self.assertEqual((saved["lower"], saved["upper"]), (0.0, None))
+                    self.assertEqual(saved["conditions"][0]["expression"], "<= 0")
                     self.assertEqual(app._cell_color("data", app.table, item, "#2"), "#000000")
                     second_root = tk.Toplevel(root)
                     try:
                         second_app = viewer.CampbellViewer(second_root, data, Path("UNIT.dat"), "UNIT")
                         self.assertIsNone(second_app.color_rules_error)
                         self.assertEqual(second_app.color_rules[app._color_rule_key("data", "X")], saved)
+                        for sheet, column in (("calc", "F"), ("pivot", "P")):
+                            self.assertEqual(second_app.color_rules[app._color_rule_key(sheet, column)], new_rule)
                     finally:
                         second_root.destroy()
                     app._edit_color_rules("data", app.table, "X")
@@ -290,10 +378,13 @@ class ConditionalColorTests(unittest.TestCase):
                                and not isinstance(child, ttk.Combobox)]
                     self.assertEqual(entries[1].get(), "")
                     entries[0].delete(0, "end")
-                    entries[1].insert(0, "3")
+                    entries[1].insert(0, "> 3")
                     next(child for child in frame.winfo_children()
                          if isinstance(child, ttk.Button) and child.cget("text") == viewer.t("button.apply")).invoke()
-                    self.assertEqual(settings.load_color_rules()[app._color_rule_key("data", "X")]["lower"], 3.0)
+                    self.assertEqual(
+                        settings.load_color_rules()[app._color_rule_key("data", "X")]["conditions"][1]["expression"],
+                        "> 3",
+                    )
                     app._edit_color_rules("data", app.table, "X")
                     window = next(child for child in root.winfo_children() if isinstance(child, tk.Toplevel))
                     frame = next(child for child in window.winfo_children() if isinstance(child, ttk.Frame))
@@ -326,21 +417,20 @@ class ConditionalColorTests(unittest.TestCase):
                     frame = next(child for child in window.winfo_children() if isinstance(child, ttk.Frame))
                     entries = [child for child in frame.winfo_children() if isinstance(child, ttk.Entry)
                                and not isinstance(child, ttk.Combobox)]
-                    entries[2].insert(0, "5")
+                    entries[2].insert(0, "= 5")
                     next(child for child in frame.winfo_children()
                          if isinstance(child, ttk.Button) and child.cget("text") == viewer.t("button.apply")).invoke()
                     root.update()
                     exact_rule = settings.load_color_rules()[app._color_rule_key("data", "X")]
-                    self.assertEqual((exact_rule["lower"], exact_rule["upper"], exact_rule["exact"]),
-                                     (None, None, 5.0))
-                    self.assertEqual(viewer._conditional_color(5, exact_rule), "#7030A0")
+                    self.assertEqual(exact_rule["conditions"][2]["expression"], "= 5")
+                    self.assertEqual(viewer._conditional_color(5, exact_rule), "#0066CC")
                     self.assertIsNone(viewer._conditional_color(4, exact_rule))
                     reload_root = tk.Toplevel(root)
                     try:
                         reloaded = viewer.CampbellViewer(reload_root, data, Path("UNIT.dat"), "UNIT")
                         self.assertIsNone(reloaded.color_rules_error)
                         self.assertEqual(
-                            reloaded.color_rules[app._color_rule_key("data", "X")]["exact"], 5.0,
+                            reloaded.color_rules[app._color_rule_key("data", "X")], exact_rule,
                         )
                     finally:
                         reload_root.destroy()
