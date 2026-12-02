@@ -1,0 +1,3 @@
+# label or translation key;file patterns separated by spaces
+filetype.data;*.dat *.csv *.txt *.81x
+filetype.all;*.*

@@ -6,6 +6,7 @@ from tkinter import messagebox, simpledialog, ttk
 from typing import Callable
 
 from definition_sets import (
+    create_definition_set,
     delete_definition_set,
     duplicate_definition_set,
     list_definition_sets,
@@ -104,7 +105,7 @@ class DefinitionSetManager(tk.Toplevel):
 
     def _update_buttons(self) -> None:
         state = "normal" if self._selected_path() is not None else "disabled"
-        for button in (self.load_button, self.add_button, self.rename_button, self.delete_button):
+        for button in (self.load_button, self.rename_button, self.delete_button):
             button.configure(state=state)
 
     def _ask_name(self, title: str, initialvalue: str) -> str | None:
@@ -131,9 +132,8 @@ class DefinitionSetManager(tk.Toplevel):
 
     def _add(self) -> None:
         source = self._selected_path()
-        if source is None:
-            return
-        name = self._ask_name(t("definition_set.add"), f"{source.stem}_copy")
+        initial_name = f"{source.stem}_copy" if source is not None else (self.logger_prefix or "")
+        name = self._ask_name(t("definition_set.add"), initial_name)
         if name is None:
             return
         if not name:
@@ -142,14 +142,25 @@ class DefinitionSetManager(tk.Toplevel):
             )
             return
         try:
-            created = duplicate_definition_set(
-                source, name, self.formula_dir, self.pivot_dir,
-                self.pivot_formula_dir, self.function_dir,
-            )
+            if source is None:
+                if self.logger_prefix and (
+                    not name.casefold().startswith(self.logger_prefix.casefold()) or len(name) == len(self.logger_prefix)
+                ):
+                    raise ValueError(t("definition_set.name_prefix", prefix=self.logger_prefix))
+                created = create_definition_set(
+                    name, self.chart_dir, self.formula_dir, self.pivot_dir,
+                    self.pivot_formula_dir, self.function_dir,
+                )
+            else:
+                created = duplicate_definition_set(
+                    source, name, self.formula_dir, self.pivot_dir,
+                    self.pivot_formula_dir, self.function_dir,
+                )
         except (OSError, ValueError) as exc:
             self._report_error(exc)
             return
-        self.on_changed("add", source, created)
+        if source is not None:
+            self.on_changed("add", source, created)
         self._refresh(created.stem)
 
     def _rename(self) -> None:

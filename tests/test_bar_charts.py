@@ -13,11 +13,11 @@ from matplotlib.figure import Figure
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from i18n import t
-from logdef_editor import LogdefEditor, chart_to_line, new_chart
+from chart_editor import ChartEditor, chart_to_line, new_chart
 from viewer import CampbellViewer, LINE_COLORS, load_chart_config_file
 
 
-class LogdefEditorSelectionTests(unittest.TestCase):
+class ChartEditorSelectionTests(unittest.TestCase):
     def setUp(self) -> None:
         import tkinter as tk
 
@@ -29,7 +29,7 @@ class LogdefEditorSelectionTests(unittest.TestCase):
         self.path.write_text("\n".join(chart_to_line(chart, "time") for chart in charts) + "\n", encoding="utf-8")
         self.root = tk.Tk()
         self.root.withdraw()
-        self.editor = LogdefEditor(self.root, ["time", "value"], "TEST", Path(self.directory.name))
+        self.editor = ChartEditor(self.root, ["time", "value"], "TEST", Path(self.directory.name))
         self.root.update()
 
     def tearDown(self) -> None:
@@ -290,18 +290,18 @@ class BarChartTests(unittest.TestCase):
             path = Path(directory) / "TEST.chtdef"
             root = tk.Tk()
             try:
-                editor = LogdefEditor(root, list(self.data.columns), "TEST", Path(directory))
+                editor = ChartEditor(root, list(self.data.columns), "TEST", Path(directory))
                 editor.type_var.set(editor.type_labels["bar_range"])
                 editor._update_hint()
                 for column in ("low", "mean", "high"):
                     editor.selected.insert("end", column)
-                with patch("logdef_editor.filedialog.asksaveasfilename", return_value=str(path)), \
-                     patch("logdef_editor.messagebox.showinfo"):
+                with patch("chart_editor.filedialog.asksaveasfilename", return_value=str(path)), \
+                     patch("chart_editor.messagebox.showinfo"):
                     editor._save()
                 self.assertEqual(path.read_text(encoding="utf-8").splitlines()[-1].split(";")[1:3],
                                  ["bar_range", "time,low,mean,high"])
                 self.assertFalse(editor.winfo_exists())
-                editor = LogdefEditor(root, list(self.data.columns), "TEST", Path(directory))
+                editor = ChartEditor(root, list(self.data.columns), "TEST", Path(directory))
                 loaded = editor._read_charts(path)
                 self.assertIsNotNone(loaded)
                 self.assertEqual(loaded[0]["columns"], ["low", "mean", "high"])
@@ -323,18 +323,18 @@ class BarChartTests(unittest.TestCase):
                 editor._move_selected(-1)
                 self.assertEqual(editor.selected.get(0, "end"), ("low", "mean", "high"))
                 editor.selected.delete(2)
-                with patch("logdef_editor.messagebox.showwarning") as warning, \
-                     patch("logdef_editor.filedialog.asksaveasfilename") as save_dialog:
+                with patch("chart_editor.messagebox.showwarning") as warning, \
+                     patch("chart_editor.filedialog.asksaveasfilename") as save_dialog:
                     editor._save()
                 warning.assert_called_once()
                 save_dialog.assert_not_called()
                 editor.type_var.set(editor.type_labels["bar_grouped"])
-                with patch("logdef_editor.filedialog.asksaveasfilename") as save_dialog, \
-                     patch("logdef_editor.messagebox.showinfo"):
+                with patch("chart_editor.filedialog.asksaveasfilename") as save_dialog, \
+                     patch("chart_editor.messagebox.showinfo"):
                     editor._save()
                 save_dialog.assert_not_called()
                 self.assertFalse(editor.winfo_exists())
-                editor = LogdefEditor(root, list(self.data.columns), "TEST", Path(directory))
+                editor = ChartEditor(root, list(self.data.columns), "TEST", Path(directory))
                 grouped = editor._read_charts(path)
                 self.assertIsNotNone(grouped)
                 self.assertEqual(grouped[0]["type"], "bar_grouped")
@@ -350,13 +350,13 @@ class BarChartTests(unittest.TestCase):
             root = tk.Tk()
             try:
                 headers = ["time", "a_min", "a_mean", "a_max", "b_min", "b_mean", "b_max"]
-                editor = LogdefEditor(root, headers, "TEST", Path(directory))
+                editor = ChartEditor(root, headers, "TEST", Path(directory))
                 editor.type_var.set(editor.type_labels["bar_grouped_range"])
                 editor._update_hint()
                 for column in headers[1:-1]:
                     editor.selected.insert("end", column)
-                with patch("logdef_editor.messagebox.showwarning") as warning, \
-                     patch("logdef_editor.filedialog.asksaveasfilename") as save_dialog:
+                with patch("chart_editor.messagebox.showwarning") as warning, \
+                     patch("chart_editor.filedialog.asksaveasfilename") as save_dialog:
                     editor._save()
                 warning.assert_called_once()
                 save_dialog.assert_not_called()
@@ -364,8 +364,8 @@ class BarChartTests(unittest.TestCase):
 
                 editor.selected.insert("end", "b_max")
                 path = Path(directory) / "TEST.chtdef"
-                with patch("logdef_editor.filedialog.asksaveasfilename", return_value=str(path)), \
-                     patch("logdef_editor.messagebox.showinfo"):
+                with patch("chart_editor.filedialog.asksaveasfilename", return_value=str(path)), \
+                     patch("chart_editor.messagebox.showinfo"):
                     editor._save()
                 self.assertEqual(path.read_text(encoding="utf-8").splitlines()[-1].split(";")[1:3],
                                  ["bar_grouped_range",

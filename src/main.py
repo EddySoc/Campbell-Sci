@@ -3,9 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import messagebox
+from typing import TYPE_CHECKING
 
-from app_config import prepare_external_configs
+if TYPE_CHECKING:
+    import pandas as pd
+
+from app_config import CONFIGS_DIR, prepare_external_configs
+from file_dialogs import choose_data_file
 from i18n import init_language, t
 from settings import get_last_dir, set_last_dir
 
@@ -25,12 +30,32 @@ def set_windows_app_user_model_id() -> None:
 
 
 def choose_dat_file(parent: tk.Misc | None = None) -> str:
-    return filedialog.askopenfilename(
-        parent=parent,
-        title=t("dialog.choose_dat"),
-        filetypes=[(t("filetype.data"), "*.dat *.csv *.txt"), (t("filetype.all"), "*.*")],
-        initialdir=get_last_dir(),
-    )
+    return choose_data_file(parent, t("dialog.choose_dat"), get_last_dir())
+
+
+def read_with_profile_setup(source: Path) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]] | None:
+    from viewer import read_profiled_file
+
+    while True:
+        try:
+            return read_profiled_file(source)
+        except (OSError, ValueError) as exc:
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                if not messagebox.askyesno(
+                    t("import_manager.title", default="Import Manager"),
+                    t("import_manager.open_after_error",
+                      default="Could not open the file: {error}\n\nOpen Import Profiles to adjust the configuration?",
+                      error=exc),
+                    parent=root,
+                ):
+                    return None
+                from import_manager_editor import ImportManagerEditor
+                editor = ImportManagerEditor(root, CONFIGS_DIR / "ImportProfiles")
+                root.wait_window(editor)
+            finally:
+                root.destroy()
 
 
 def main() -> None:
@@ -54,16 +79,26 @@ def main() -> None:
         return
 
     try:
-        from viewer import CampbellViewer, logger_from_filename, read_dat_file
+        from viewer import CampbellViewer, combine_sensor_frames, logger_from_filename
 
         source = Path(file_path)
         set_last_dir(source.parent)
+        
+        result = read_with_profile_setup(source)
+        if result is None:
+            return
+        data, sensor_frames = result
+        
         logger = logger_from_filename(source)
-        data = read_dat_file(source)
         if logger in {"BM", "BRAS"}:
-            data = data.replace(["6999", "-6999", "7999", "-7999", "NAN", "INF"], float("nan"))
+            missing = ["6999", "-6999", "7999", "-7999", "NAN", "INF"]
+            if sensor_frames:
+                sensor_frames = {key: frame.replace(missing, float("nan")) for key, frame in sensor_frames.items()}
+                data = combine_sensor_frames(sensor_frames)
+            else:
+                data = data.replace(missing, float("nan"))
         root = tk.Tk()
-        CampbellViewer(root, data, source, logger)
+        CampbellViewer(root, data, source, logger, sensor_frames=sensor_frames)
         root.mainloop()
     except Exception as exc:
         error_root = tk.Tk()

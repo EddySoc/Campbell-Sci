@@ -268,7 +268,7 @@ class ColumnSearchTests(unittest.TestCase):
                 for i in range(10)
             ] + [{"name": "Weekly", "column": "C0", "period": "week", "aggregation": "mean"}])
             with patch.object(viewer, "PIVOT_DIR", base), \
-                    patch.object(viewer, "LOGDEF_DIR", charts), \
+                    patch.object(viewer, "CHARTDEF_DIR", charts), \
                     patch.object(viewer, "get_definition_set", return_value=None), \
                     patch.object(viewer, "PIVOT_FORMULA_DIR", base / "pivot_formulas"), \
                     patch.object(viewer, "FORMULA_DIR", base / "calc"), \

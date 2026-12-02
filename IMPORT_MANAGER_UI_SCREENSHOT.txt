@@ -1,0 +1,113 @@
+==============================================================================
+           IMPORT MANAGER - COLUMN MAPPING DIALOG (NEW UI)
+==============================================================================
+
+WINDOW SIZE: 800x400 pixels
+
+┌──────────────────────────────────────────────────────────────────────────┐
+│                        Add Column Mapping                                │
+└──────────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────┬─────────────────────────────────┐
+│                                         │                                 │
+│  Available Columns                      │  Column Mapping Configuration   │
+│  (double-click to select)               │                                 │
+│                                         │  Source Column:                 │
+│  ┌────────────────────────────────────┐ │  ┌─────────────────────────────┐│
+│  │ Type                               │ │  │ [Read-only display]         ││
+│  │ Etime                              │ │  │                             ││
+│  │ Date                               │ │  └─────────────────────────────┘│
+│  │ Time                               │ │                                 │
+│  │ CO2(ppm)                           │ │  Target Column (or same):       │
+│  │ H2O(mmol)                          │ │  ┌─────────────────────────────┐│
+│  │ Area(cm2)                          │ │  │ [Editable text field]       ││
+│  │ Flux(μmol)                         │ │  │                             ││
+│  │                                    │ │  └─────────────────────────────┘│
+│  │                                    │ │                                 │
+│  │  <-- User double-clicks            │ │  Data Type:                     │
+│  │      a column here                 │ │  ┌─────────────────────────────┐│
+│  │                                    │ │  │ float              [v]       ││
+│  │                                    │ │  │ ├─ string                   ││
+│  │                                    │ │  │ ├─ float                    ││
+│  │                                    │ │  │ ├─ datetime                 ││
+│  │                                    │ │  │ └─ skip                     ││
+│  │                                    │ │  └─────────────────────────────┘│
+│  │                                    │ │                                 │
+│  └────────────────────────────────────┘ │                                 │
+│                                         │  ┌──────────┐    ┌────────────┐ │
+│                                         │  │   Add    │    │   Cancel   │ │
+│                                         │  └──────────┘    └────────────┘ │
+│                                         │                                 │
+└─────────────────────────────────────────┴─────────────────────────────────┘
+
+INTERACTION FLOW:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+1. DOUBLE-CLICK on column in Listbox
+   │
+   └─→ Source Column auto-fills with selected column name
+       Target Column auto-fills with same value
+       User can edit Target if needed
+   
+2. EDIT Target Column (optional)
+   │
+   └─→ Change from "CO2(ppm)" to "CO2_ppm" (or any custom name)
+   
+3. SELECT Data Type
+   │
+   └─→ Click dropdown and choose: string/float/datetime/skip
+   
+4. CLICK "Add" Button
+   │
+   └─→ Mapping saved to profile
+       Dialog stays open for more mappings
+       Treeview below updates with new mapping
+   
+5. REPEAT or CANCEL
+   │
+   ├─→ Double-click another column to add more mappings
+   │
+   └─→ Click "Cancel" to close dialog (mappings saved)
+
+EXAMPLE WORKFLOW:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+User: I want to map these columns:
+  CO2(ppm) → CO2_ppm (float)
+  Date → measurement_date (datetime)
+  Type → measurement_type (string)
+
+Steps:
+1. Double-click "CO2(ppm)"
+   Source: CO2(ppm) ← [auto-filled]
+   Target: CO2(ppm) ← [auto-filled, now edit to CO2_ppm]
+   Type: float ← [select from dropdown]
+   Click Add ✓
+
+2. Double-click "Date"
+   Source: Date ← [auto-filled]
+   Target: Date ← [edit to measurement_date]
+   Type: datetime ← [select from dropdown]
+   Click Add ✓
+
+3. Double-click "Type"
+   Source: Type ← [auto-filled]
+   Target: Type ← [edit to measurement_type]
+   Type: string ← [already default]
+   Click Add ✓
+
+4. Click Cancel to close dialog
+   All 3 mappings saved!
+
+ADVANTAGES:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+✓ No manual typing → Lower error rate
+✓ All columns visible → Better overview
+✓ Double-click interaction → Familiar (like Formula Editor)
+✓ Auto-fill source & target → Faster workflow
+✓ Data type dropdown → Type-safe conversion
+✓ Dialog stays open → Batch add multiple mappings
+✓ i18n support → Works in Dutch + English
+
+==============================================================================

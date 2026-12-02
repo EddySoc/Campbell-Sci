@@ -244,7 +244,7 @@ class ConditionalColorTests(unittest.TestCase):
                                  "X": [-1.0, 0.0, 12.0]})
             data.attrs["header_row_count"] = 0
             with patch.object(settings, "_COLOR_RULES_FILE", path), \
-                    patch.object(viewer, "LOGDEF_DIR", charts), \
+                    patch.object(viewer, "CHARTDEF_DIR", charts), \
                     patch.object(viewer, "get_definition_set", return_value=None), \
                     patch.object(viewer, "PIVOT_DIR", base), \
                     patch.object(viewer, "PIVOT_FORMULA_DIR", base / "pivot_formulas"), \

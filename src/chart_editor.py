@@ -9,16 +9,20 @@ from column_sort import ColumnListSort
 from formulas import backup_original
 from i18n import t
 from listbox_selection import replace_item, select_item, update_buttons
-from logdef_format import (
+from chart_format import (
+    format_chart_columns,
     migrate_legacy_line_color,
+    parse_chart_columns,
     parse_chart_fields,
     parse_chart_options,
     parse_configured_column,
     set_configured_column_color,
+    validate_chart_path,
 )
 
-CHART_TYPES = ["line", "bar", "bar_grouped", "bar_range", "bar_grouped_range", "scatter", "windroos"]
+CHART_TYPES = ["line", "bar", "bar_grouped", "bar_range", "bar_grouped_range", "scatter", "xy_line", "windroos"]
 TIME_CHART_TYPES = {"line", "bar", "bar_grouped", "bar_range", "bar_grouped_range"}
+XY_CHART_TYPES = {"scatter", "xy_line"}
 COLORS = ["", "red", "blue", "cyan", "yellow", "green", "orange", "purple", "gray", "black"]
 HEADER = (
     "# name;type;columns;minimum;maximum;number format;tab color\n"
@@ -28,6 +32,8 @@ HEADER = (
     "# optional eighth field: linear (scatter trendline); legacy chart colors are migrated to columns\n"
     "# optional ninth field: legacy line color after a scatter trendline\n"
     "# scatter: separate alternative column names for each axis with |, in preference order\n"
+    "# xy_line: connects Y/X points in measurement order\n"
+    "# column names containing commas are quoted; quotes inside names are doubled\n"
 )
 
 
@@ -40,13 +46,13 @@ def chart_to_line(chart: dict, time_column: str) -> str:
     # Lijn- en staafgrafieken gebruiken de tijdkolom als x-as.
     if chart["type"] in TIME_CHART_TYPES and not any(parse_configured_column(c)[0] == time_column for c in columns):
         columns.insert(0, time_column)
-    fields = [chart["name"], chart["type"], ",".join(columns), chart["minimum"], chart["maximum"], chart["format"], chart["color"]]
+    fields = [chart["name"], chart["type"], format_chart_columns(columns), chart["minimum"], chart["maximum"], chart["format"], chart["color"]]
     if chart["type"] == "scatter" and chart.get("trend") == "linear":
         fields.append("linear")
     return ";".join(str(f).replace(";", ",").strip() for f in fields)
 
 
-class LogdefEditor(tk.Toplevel):
+class ChartEditor(tk.Toplevel):
     def __init__(
         self,
         parent: tk.Misc,
@@ -61,7 +67,7 @@ class LogdefEditor(tk.Toplevel):
         find_existing: bool = True,
     ):
         super().__init__(parent)
-        self.title(t("logdef.title_new"))
+        self.title(t("chart_editor.title_new"))
         self.geometry("980x600")
         self.headers = headers
         self.time_column = headers[0] if headers else "TIMESTAMP"
@@ -79,7 +85,7 @@ class LogdefEditor(tk.Toplevel):
         if charts:
             self._set_charts(charts)
             if self.loaded_path is not None:
-                self.title(t("logdef.title_edit", name=self.loaded_path.name))
+                self.title(t("chart_editor.title_edit", name=self.loaded_path.name))
         else:
             self.loaded_path = None
             self._add_chart()
@@ -92,16 +98,15 @@ class LogdefEditor(tk.Toplevel):
         if self.logger.upper() == "BRAS":
             names.append("BM")
         candidates = [
-            self.config_dir / f"{name}{extension}"
+            self.config_dir / f"{name}.chtdef"
             for name in names
-            for extension in (".chtdef", ".logdef")
         ]
         return next((path for path in candidates if path.is_file()), None)
 
     def _build(self) -> None:
         left = ttk.Frame(self, padding=8)
         left.pack(side="left", fill="y")
-        ttk.Label(left, text=t("logdef.charts")).pack(anchor="w")
+        ttk.Label(left, text=t("chart_editor.charts")).pack(anchor="w")
         self.chart_list = tk.Listbox(left, width=24, selectmode="extended", exportselection=False)
         self.chart_list.pack(fill="y", expand=True)
         self.chart_list.bind("<<ListboxSelect>>", self._on_select)
@@ -121,23 +126,23 @@ class LogdefEditor(tk.Toplevel):
         form.pack(fill="x")
         self.name_var = tk.StringVar()
         self.type_var = tk.StringVar(value="line")
-        self.type_labels = {kind: t(f"logdef.type.{kind}", default=kind) for kind in CHART_TYPES}
+        self.type_labels = {kind: t(f"chart_editor.type.{kind}", default=kind) for kind in CHART_TYPES}
         self.min_var = tk.StringVar()
         self.max_var = tk.StringVar()
         self.format_var = tk.StringVar(value="0.0")
         self.color_var = tk.StringVar()
         self.trend_var = tk.BooleanVar(value=False)
         self.name_entry = ttk.Entry(form, textvariable=self.name_var)
-        rows = [(t("logdef.name"), self.name_entry),
-                (t("logdef.type"), ttk.Combobox(form, textvariable=self.type_var, values=list(self.type_labels.values()), state="readonly")),
-                (t("logdef.minimum"), ttk.Entry(form, textvariable=self.min_var)),
-                (t("logdef.maximum"), ttk.Entry(form, textvariable=self.max_var)),
-                (t("logdef.number_format"), ttk.Entry(form, textvariable=self.format_var)),
-                (t("logdef.tab_color"), ttk.Combobox(form, textvariable=self.color_var, values=COLORS))]
+        rows = [(t("chart_editor.name"), self.name_entry),
+                (t("chart_editor.type"), ttk.Combobox(form, textvariable=self.type_var, values=list(self.type_labels.values()), state="readonly")),
+                (t("chart_editor.minimum"), ttk.Entry(form, textvariable=self.min_var)),
+                (t("chart_editor.maximum"), ttk.Entry(form, textvariable=self.max_var)),
+                (t("chart_editor.number_format"), ttk.Entry(form, textvariable=self.format_var)),
+                (t("chart_editor.tab_color"), ttk.Combobox(form, textvariable=self.color_var, values=COLORS))]
         for row, (label, widget) in enumerate(rows):
             ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", pady=2)
             widget.grid(row=row, column=1, sticky="ew", padx=6, pady=2)
-        self.trend_button = ttk.Checkbutton(form, text=t("logdef.trend_linear"), variable=self.trend_var)
+        self.trend_button = ttk.Checkbutton(form, text=t("chart_editor.trend_linear"), variable=self.trend_var)
         self.trend_button.grid(row=len(rows), column=1, sticky="w", padx=6, pady=2)
         form.columnconfigure(1, weight=1)
         rows[1][1].bind("<<ComboboxSelected>>", lambda _e: self._update_hint())
@@ -146,7 +151,7 @@ class LogdefEditor(tk.Toplevel):
         pick.pack(fill="both", expand=True, pady=(10, 0))
         avail = ttk.Frame(pick)
         avail.pack(side="left", fill="both", expand=True)
-        ttk.Label(avail, text=t("logdef.dat_columns")).pack(anchor="w")
+        ttk.Label(avail, text=t("chart_editor.dat_columns")).pack(anchor="w")
         self.available = tk.Listbox(avail, selectmode="extended", exportselection=False)
         self.column_sort = ColumnListSort(avail, self.available, self.headers)
         self.column_sort.button.pack(anchor="w")
@@ -154,21 +159,21 @@ class LogdefEditor(tk.Toplevel):
 
         buttons = ttk.Frame(pick, padding=6)
         buttons.pack(side="left")
-        self.primary_button = ttk.Button(buttons, text=t("logdef.primary"), command=lambda: self._assign(False))
+        self.primary_button = ttk.Button(buttons, text=t("chart_editor.primary"), command=lambda: self._assign(False))
         self.primary_button.pack(fill="x", pady=2)
-        self.secondary_button = ttk.Button(buttons, text=t("logdef.secondary"), command=lambda: self._assign(True))
+        self.secondary_button = ttk.Button(buttons, text=t("chart_editor.secondary"), command=lambda: self._assign(True))
         self.secondary_button.pack(fill="x", pady=2)
-        self.alternative_button = ttk.Button(buttons, text=t("logdef.scatter_add_alternative"), command=self._add_scatter_alternatives)
+        self.alternative_button = ttk.Button(buttons, text=t("chart_editor.scatter_add_alternative"), command=self._add_scatter_alternatives)
         self.alternative_button.pack(fill="x", pady=2)
-        self.edit_alternatives_button = ttk.Button(buttons, text=t("logdef.scatter_edit_alternatives"), command=self._edit_scatter_alternatives)
+        self.edit_alternatives_button = ttk.Button(buttons, text=t("chart_editor.scatter_edit_alternatives"), command=self._edit_scatter_alternatives)
         self.edit_alternatives_button.pack(fill="x", pady=2)
-        ttk.Button(buttons, text=t("logdef.unassign"), command=self._unassign).pack(fill="x", pady=2)
+        ttk.Button(buttons, text=t("chart_editor.unassign"), command=self._unassign).pack(fill="x", pady=2)
 
         chosen = ttk.Frame(pick)
         chosen.pack(side="left", fill="both", expand=True)
         self.hint = tk.StringVar()
         ttk.Label(chosen, textvariable=self.hint).pack(anchor="w")
-        self.color_hint = ttk.Label(chosen, text=t("logdef.column_color_hint"))
+        self.color_hint = ttk.Label(chosen, text=t("chart_editor.column_color_hint"))
         self.color_hint.pack(anchor="w")
         self.selected = tk.Listbox(chosen, selectmode="extended", exportselection=False)
         self.selected.pack(fill="both", expand=True)
@@ -178,33 +183,34 @@ class LogdefEditor(tk.Toplevel):
         ttk.Button(reorder, text=t("button.up"), command=lambda: self._move_selected(-1)).pack(side="left")
         ttk.Button(reorder, text=t("button.down"), command=lambda: self._move_selected(1)).pack(side="left", padx=(4, 0))
         self.auto_color_button = ttk.Button(
-            reorder, text=t("logdef.auto_color"), command=self._use_automatic_column_color,
+            reorder, text=t("chart_editor.auto_color"), command=self._use_automatic_column_color,
         )
         self.auto_color_button.pack(side="right")
 
         bottom = ttk.Frame(right)
         bottom.pack(fill="x", pady=(10, 0))
-        ttk.Button(bottom, text=t("logdef.load"), command=self._open).pack(side="left")
-        ttk.Button(bottom, text=t("logdef.save_as"), command=lambda: self._save(save_as=True)).pack(side="right")
+        ttk.Button(bottom, text=t("chart_editor.load"), command=self._open).pack(side="left")
+        ttk.Button(bottom, text=t("chart_editor.save_as"), command=lambda: self._save(save_as=True)).pack(side="right")
         ttk.Button(bottom, text=t("button.save"), command=self._save).pack(side="right", padx=(0, 8))
 
     def _update_hint(self) -> None:
         kind = self._chart_type()
-        self.secondary_button.configure(state="disabled" if kind == "scatter" else "normal")
-        self.alternative_button.configure(state="normal" if kind == "scatter" else "disabled")
-        self.edit_alternatives_button.configure(state="normal" if kind == "scatter" else "disabled")
-        self.primary_button.configure(text=t("logdef.assign") if kind == "scatter" else t("logdef.primary"))
+        self.secondary_button.configure(state="disabled" if kind in XY_CHART_TYPES else "normal")
+        self.alternative_button.configure(state="normal" if kind in XY_CHART_TYPES else "disabled")
+        self.edit_alternatives_button.configure(state="normal" if kind in XY_CHART_TYPES else "disabled")
+        self.primary_button.configure(text=t("chart_editor.assign") if kind in XY_CHART_TYPES else t("chart_editor.primary"))
         self.trend_button.configure(state="normal" if kind == "scatter" else "disabled")
         self.auto_color_button.configure(state="normal" if kind == "line" else "disabled")
         self.color_hint.configure(state="normal" if kind == "line" else "disabled")
         self.hint.set(t({
-            "line": "logdef.hint_time",
-            "bar": "logdef.hint_time",
-            "bar_grouped": "logdef.hint_grouped",
-            "bar_range": "logdef.hint_range",
-            "bar_grouped_range": "logdef.hint_grouped_range",
-            "scatter": "logdef.hint_scatter",
-            "windroos": "logdef.hint_windrose",
+            "line": "chart_editor.hint_time",
+            "bar": "chart_editor.hint_time",
+            "bar_grouped": "chart_editor.hint_grouped",
+            "bar_range": "chart_editor.hint_range",
+            "bar_grouped_range": "chart_editor.hint_grouped_range",
+            "scatter": "chart_editor.hint_scatter",
+            "xy_line": "chart_editor.hint_xy_line",
+            "windroos": "chart_editor.hint_windrose",
         }[kind]))
 
     def _choose_selected_column_color(self, event: tk.Event) -> str:
@@ -225,7 +231,7 @@ class LogdefEditor(tk.Toplevel):
                 existing_color = None
         _, selected_color = colorchooser.askcolor(
             color=existing_color,
-            title=t("logdef.choose_column_color"),
+            title=t("chart_editor.choose_column_color"),
             parent=self,
         )
         if selected_color:
@@ -326,12 +332,12 @@ class LogdefEditor(tk.Toplevel):
         self._load(target)
 
     def _assign(self, secondary: bool) -> None:
-        if secondary and self._chart_type() == "scatter":
+        if secondary and self._chart_type() in XY_CHART_TYPES:
             return
         existing = {
             name.split("@")[0]
             for c in self.selected.get(0, "end")
-            for name in (c.split("|") if self._chart_type() == "scatter" else [c])
+            for name in (c.split("|") if self._chart_type() in XY_CHART_TYPES else [c])
         }
         selected = {self.available.get(index) for index in self.available.curselection()}
         for header in self.headers:
@@ -344,8 +350,8 @@ class LogdefEditor(tk.Toplevel):
 
     def _scatter_axis_selection(self) -> int | None:
         selection = self.selected.curselection()
-        if self._chart_type() != "scatter" or len(selection) != 1:
-            messagebox.showwarning(t("logdef.title_new"), t("logdef.scatter_select_axis"), parent=self)
+        if self._chart_type() not in XY_CHART_TYPES or len(selection) != 1:
+            messagebox.showwarning(t("chart_editor.title_new"), t("chart_editor.scatter_select_axis"), parent=self)
             return None
         return selection[0]
 
@@ -355,14 +361,14 @@ class LogdefEditor(tk.Toplevel):
             return
         selected = {self.available.get(i) for i in self.available.curselection()}
         if not selected:
-            messagebox.showwarning(t("logdef.title_new"), t("logdef.scatter_select_alternative"), parent=self)
+            messagebox.showwarning(t("chart_editor.title_new"), t("chart_editor.scatter_select_alternative"), parent=self)
             return
         names = self.selected.get(index).split("|")
         existing = {name.strip().casefold() for name in names}
         for header in self.headers:
             if header in selected and header.strip().casefold() not in existing:
-                if any(char in header for char in "|,;"):
-                    messagebox.showwarning(t("logdef.title_new"), t("logdef.scatter_invalid_names"), parent=self)
+                if any(char in header for char in "|;"):
+                    messagebox.showwarning(t("chart_editor.title_new"), t("chart_editor.scatter_invalid_names"), parent=self)
                     return
                 names.append(header)
                 existing.add(header.strip().casefold())
@@ -374,14 +380,18 @@ class LogdefEditor(tk.Toplevel):
         if index is None:
             return
         value = simpledialog.askstring(
-            t("logdef.scatter_edit_alternatives"), t("logdef.scatter_names_prompt"),
-            initialvalue=", ".join(self.selected.get(index).split("|")), parent=self,
+            t("chart_editor.scatter_edit_alternatives"), t("chart_editor.scatter_names_prompt"),
+            initialvalue=format_chart_columns(self.selected.get(index).split("|")), parent=self,
         )
         if value is None:
             return
-        names = [name.strip() for name in value.split(",")]
+        try:
+            names = parse_chart_columns(value)
+        except ValueError:
+            messagebox.showwarning(t("chart_editor.title_new"), t("chart_editor.scatter_invalid_names"), parent=self)
+            return
         if any(not name or "|" in name or ";" in name for name in names):
-            messagebox.showwarning(t("logdef.title_new"), t("logdef.scatter_invalid_names"), parent=self)
+            messagebox.showwarning(t("chart_editor.title_new"), t("chart_editor.scatter_invalid_names"), parent=self)
             return
         replace_item(self.selected, index, "|".join(names))
         select_item(self.selected, index)
@@ -414,19 +424,20 @@ class LogdefEditor(tk.Toplevel):
     def _open(self) -> None:
         config_name = f"{self.logger}_{self.location}" if self.location else self.logger
         path = filedialog.askopenfilename(
-            parent=self, title=t("logdef.open_title"), initialdir=self.config_dir,
-            initialfile=f"{config_name}.chtdef", filetypes=[("Chart definitions", "*.chtdef *.logdef")])
+            parent=self, title=t("chart_editor.open_title"), initialdir=self.config_dir,
+            initialfile=f"{config_name}.chtdef", filetypes=[("Chart definitions", "*.chtdef")])
         if not path:
             return
         try:
+            validate_chart_path(Path(path))
             charts = self._read_charts(Path(path))
-        except OSError as exc:
-            messagebox.showerror(t("logdef.title_new"), str(exc), parent=self)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(t("chart_editor.title_new"), str(exc), parent=self)
             return
         if charts is None:
             return
         if not charts:
-            messagebox.showwarning("Logdef", t("logdef.no_charts"), parent=self)
+            messagebox.showwarning(t("chart_editor.title_new"), t("chart_editor.no_charts"), parent=self)
             return
         if self.on_opened:
             headers = self.on_opened(Path(path))
@@ -436,10 +447,11 @@ class LogdefEditor(tk.Toplevel):
             self.time_column = headers[0] if headers else "TIMESTAMP"
             self.column_sort.set_values(headers)
         self.loaded_path = Path(path)
-        self.title(t("logdef.title_edit", name=self.loaded_path.name))
+        self.title(t("chart_editor.title_edit", name=self.loaded_path.name))
         self._set_charts(charts)
 
     def _read_charts(self, path: Path) -> list[dict] | None:
+        validate_chart_path(path)
         charts = []
         for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             line = raw.strip()
@@ -447,12 +459,12 @@ class LogdefEditor(tk.Toplevel):
                 continue
             try:
                 fields = parse_chart_fields(line, path.name, number)
+                cols = [c for c in parse_chart_columns(fields[2]) if c]
             except ValueError:
-                messagebox.showerror("Logdef", t("logdef.invalid_line", number=number, name=path.name), parent=self)
+                messagebox.showerror(t("chart_editor.title_new"), t("chart_editor.invalid_line", number=number, name=path.name), parent=self)
                 return None
-            name, kind, columns, minimum, maximum, fmt, color = fields[:7]
+            name, kind, _columns, minimum, maximum, fmt, color = fields[:7]
             trend, line_color = parse_chart_options(fields)
-            cols = [c.strip() for c in columns.split(",") if c.strip()]
             # De tijdkolom wordt bij opslaan weer automatisch toegevoegd.
             if kind.lower() in TIME_CHART_TYPES and cols and cols[0].upper() == self.time_column.upper():
                 cols = cols[1:]
@@ -476,15 +488,15 @@ class LogdefEditor(tk.Toplevel):
         for chart in self.charts:
             if not chart["columns"]:
                 continue
-            needed = 2 if chart["type"] == "scatter" else 1
+            needed = 2 if chart["type"] in XY_CHART_TYPES else 1
             if len(chart["columns"]) < needed:
-                problems.append(t("logdef.min_columns", name=chart["name"], needed=needed))
-            if chart["type"] == "scatter" and len(chart["columns"]) != 2:
-                problems.append(t("logdef.scatter_columns", name=chart["name"]))
-            if chart["type"] == "scatter" and any(
+                problems.append(t("chart_editor.min_columns", name=chart["name"], needed=needed))
+            if chart["type"] in XY_CHART_TYPES and len(chart["columns"]) != 2:
+                problems.append(t("chart_editor.xy_columns", name=chart["name"]))
+            if chart["type"] in XY_CHART_TYPES and any(
                 not name.strip() for column in chart["columns"] for name in column.split("|")
             ):
-                problems.append(t("logdef.scatter_invalid_names"))
+                problems.append(t("chart_editor.scatter_invalid_names"))
             for column in chart["columns"]:
                 _, _, column_color = parse_configured_column(column)
                 if column_color:
@@ -492,41 +504,40 @@ class LogdefEditor(tk.Toplevel):
                         self.winfo_rgb(column_color)
                     except tk.TclError:
                         problems.append(t(
-                            "logdef.invalid_column_color",
+                            "chart_editor.invalid_column_color",
                             column=column,
                             color=column_color,
                         ))
             if chart["type"] == "bar_range" and len(chart["columns"]) != 3:
-                problems.append(t("logdef.range_columns", name=chart["name"]))
+                problems.append(t("chart_editor.range_columns", name=chart["name"]))
             if chart["type"] == "bar_grouped_range" and (
                 len(chart["columns"]) < 6 or len(chart["columns"]) % 3
             ):
-                problems.append(t("logdef.grouped_range_columns", name=chart["name"]))
+                problems.append(t("chart_editor.grouped_range_columns", name=chart["name"]))
             if chart["type"] in {"bar_range", "bar_grouped", "bar_grouped_range"} and any(
                 column.split("@")[0].strip().upper() == self.time_column.upper()
                 for column in chart["columns"]
             ):
-                problems.append(t("logdef.auto_time", name=chart["name"]))
+                problems.append(t("chart_editor.auto_time", name=chart["name"]))
             charts.append(chart)
         if problems:
-            messagebox.showwarning("Logdef", "\n".join(problems), parent=self)
+            messagebox.showwarning(t("chart_editor.title_new"), "\n".join(problems), parent=self)
             return
         if not charts:
-            messagebox.showwarning("Logdef", t("logdef.choose_columns"), parent=self)
+            messagebox.showwarning(t("chart_editor.title_new"), t("chart_editor.choose_columns"), parent=self)
             return
         path = self.loaded_path
         if save_as or path is None:
             config_name = path.stem if path else (f"{self.logger}_{self.location}" if self.location else self.logger)
             selected = filedialog.asksaveasfilename(
-                parent=self, title=t("logdef.save_title"), defaultextension=".chtdef", initialdir=self.config_dir,
+                parent=self, title=t("chart_editor.save_title"), defaultextension=".chtdef", initialdir=self.config_dir,
                 initialfile=f"{config_name}.chtdef", filetypes=[("Chart definitions", "*.chtdef")])
             if not selected:
                 return
             path = Path(selected)
-        if path.suffix.casefold() == ".logdef":
-            path = path.with_suffix(".chtdef")
         lines = [chart_to_line(chart, self.time_column) for chart in charts]
         try:
+            validate_chart_path(path)
             content = HEADER + "\n".join(lines) + "\n"
             if self.on_write:
                 if not self.on_write(path, content):

@@ -24,6 +24,13 @@ Use **Open Data** to open a Campbell `.dat` file (TOA5 or TOACI1) or a general
 the column names. Comma, semicolon, and tab delimiters and decimal commas are
 detected automatically; a date/time column is used as the time axis.
 
+Edit `Configs/Menudefs/extensions.menudef` to change the file filters shown when
+opening data or choosing an import-profile example. Each line contains a label
+and space-separated patterns, for example `My files;*.dat *.csv *.custom`.
+Use `filetype.data` and `filetype.all` for translated labels. The file is read
+each time the dialog opens and is preserved on updates. Filters only control
+visibility; assign new extensions to an import profile to read those files.
+
 The **Data** tab shows the measurements, the **Calc** tab shows calculated
 columns, and the other tabs show charts from the matching logger configuration.
 If no chart configuration is found, the viewer creates a line chart for each
@@ -51,7 +58,7 @@ the modified data to a new `.dat` file and does not overwrite the original.
 The **Calc** tab is read-only, but its values can be selected and copied with
 Ctrl+C.
 
-Use **LogDef Editor** to create or edit chart configurations. They are stored
+Use **Chart Editor** to create or edit chart configurations. They are stored
 in `Configs/ChtDefs`. The viewer first looks for a logger-and-location
 configuration, then a logger-wide configuration. A graph is split by height
 only when `Hoogte` is explicitly included in that graph's `.chtdef`; add
@@ -65,10 +72,6 @@ Release builds include shared menus, help, languages, functions and general
 constants, but no chart, formula, pivot or station-specific definitions. A new
 release therefore starts without preset definition sets; existing `Configs`
 files beside an installed executable are preserved.
-
-**LogDef Editor**
-
-![LogDef Editor](screenshots/LogDef%20Editor.png)
 
 **Chart examples**
 
@@ -153,8 +156,8 @@ fallback behavior. `Functies.funcdef` contains functions only.
 Use **Edit function catalog...** to edit function groups, colors and visibility.
 The function and catalog editors provide case-insensitive search with
 Previous/Next navigation and Ctrl+F. Chart definitions use `.chtdef`; formulas in `Configs/CalcDefs` and
-pivot formulas in `Configs/PivotCalcDefs` use `.calcdef`. Existing `.caldef`,
-`.formuladef`, and `.logdef` files remain supported. Files in the old formula
+pivot formulas in `Configs/PivotCalcDefs` use `.calcdef`. Existing `.caldef`
+and `.formuladef` files remain supported. Files in the old formula
 folders are copied to the new folders as `.calcdef` files when no new
 counterpart exists. All custom functions are stored in one `Functies.funcdef`,
 while each definition set keeps its own `Functieoverzicht.def` catalog.
@@ -235,7 +238,7 @@ period; these formulas operate on the period's Pivot rows rather than on the
 original measurements and are saved in `Configs/PivotCalcDefs`. Pivot columns
 can be reordered with **Up** and **Down** in Pivot Editor. Column names
 must be unique across Data, Calc and all Pivot periods. Pivot and Pivot-formula
-columns are available in LogDef Editor. Line and bar charts use each series'
+columns are available in Chart Editor. Line and bar charts use each series'
 own timestamps, so measurements and daily summaries can share a time axis
 without repeating daily values. Scatter plots match series on exact timestamps.
 

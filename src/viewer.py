@@ -25,13 +25,16 @@ from column_sort import ColumnComboSort, ColumnListSort
 from definition_sets import changed_files, snapshot_files, write_snapshot
 from definition_set_manager import DefinitionSetManager
 from function_catalog import CATALOG_NAME, load_catalog
+from file_dialogs import choose_data_file
 from formulas import apply_formulas, formula_path, load_formulas_file, load_funcdefs
 from app_config import prepare_external_configs
-from logdef_format import (
+from chart_format import (
     migrate_legacy_line_color,
+    parse_chart_columns,
     parse_chart_fields,
     parse_chart_options,
     parse_configured_column,
+    validate_chart_path,
 )
 from pivots import PERIODS, calculate_pivots, load_pivots, period_start, pivot_path
 from i18n import available_languages, current_language, init_language, set_language as apply_language, t
@@ -56,7 +59,7 @@ _APP_DIR = (
     else Path(__file__).resolve().parent
 )
 CONFIGS_DIR = _APP_DIR / "Configs"
-LOGDEF_DIR = CONFIGS_DIR / "ChtDefs"
+CHARTDEF_DIR = CONFIGS_DIR / "ChtDefs"
 MENU_DIR = CONFIGS_DIR / "Menudefs"
 FORMULA_DIR = CONFIGS_DIR / "CalcDefs"
 FUNCTION_DIR = CONFIGS_DIR / "Functiedefs"
@@ -123,15 +126,18 @@ def _read_generic_csv(path: Path, lines: list[str]) -> pd.DataFrame:
 def read_dat_file(file_path: str | Path) -> pd.DataFrame:
     path = Path(file_path)
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    toa5_header_index = next(
-        (
-            index
-            for index, line in enumerate(lines)
-            if line.strip().upper().startswith('"TIMESTAMP"')
-            or line.strip().upper().startswith("TIMESTAMP")
-        ),
-        None,
-    )
+    if len(lines) > 1 and lines[0].lstrip().upper().startswith('"TOA5"'):
+        toa5_header_index = 1
+    else:
+        toa5_header_index = next(
+            (
+                index
+                for index, line in enumerate(lines)
+                if line.strip().upper().startswith('"TIMESTAMP"')
+                or line.strip().upper().startswith("TIMESTAMP")
+            ),
+            None,
+        )
     toaci1_header_index = None
     if lines and lines[0].lstrip().upper().startswith('"TOACI1"'):
         toaci1_header_index = next(
@@ -160,6 +166,49 @@ def read_dat_file(file_path: str | Path) -> pd.DataFrame:
     data.columns = [str(column).strip() for column in data.columns]
     data.attrs["header_row_count"] = HEADER_ROWS if toa5_header_index is not None else 0
     return data
+
+
+def read_sensor_file(path: Path) -> dict[str, pd.DataFrame]:
+    from import_manager import DataImporter, is_licor_profile
+    from import_profiles import ImportProfileManager
+
+    manager = ImportProfileManager(CONFIGS_DIR / "ImportProfiles")
+    profile = manager.get_profile_for_file(path)
+    if profile is None or not is_licor_profile(profile):
+        raise ValueError(t("err.no_profile", name=path.name))
+    return DataImporter(manager).import_sensor_file(path, profile)
+
+
+def combine_sensor_frames(frames: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    data = pd.concat(frames.values()).sort_index()
+    data.attrs.update(next(iter(frames.values())).attrs)
+    return data
+
+
+def read_profiled_file(path: Path) -> tuple[pd.DataFrame, dict[str, pd.DataFrame]]:
+    from import_manager import DataImporter, select_timestamp
+    from import_profiles import ImportProfileManager
+
+    manager = ImportProfileManager(CONFIGS_DIR / "ImportProfiles")
+    profile = manager.get_profile_for_file(path)
+    if profile is None:
+        raise ValueError(t("err.no_profile", name=path.name))
+    if path.suffix.lower() == ".81x":
+        frames = read_sensor_file(path)
+        if frames:
+            return combine_sensor_frames(frames), frames
+        return DataImporter(manager).import_file(path, profile), {}
+
+    if (profile is not manager.get_profile("campbell_toa5")
+            and profile is not manager.get_profile("generic_csv")):
+        data = DataImporter(manager).import_file(path, profile)
+    else:
+        data = read_dat_file(path)
+    is_toa5 = data.attrs.get("header_row_count") == HEADER_ROWS
+    timestamp = profile.timestamp_column
+    if timestamp and (is_toa5 or timestamp in data.columns or timestamp != "TIMESTAMP"):
+        data = select_timestamp(data, timestamp)
+    return data, {}
 
 
 def merge_columns_by_time(
@@ -216,7 +265,7 @@ def _format_toa5_cell(value: Any, na_text: str) -> Any:
 def _read_preamble_lines(file_path: str | Path) -> list[str]:
     path = Path(file_path)
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    if lines and lines[0].lstrip().upper().startswith('"TOACI1"'):
+    if lines and lines[0].lstrip().upper().startswith(('"TOA5"', '"TOACI1"')):
         return lines[:1]
     header_index = next(
         (index for index, line in enumerate(lines) if line.strip().upper().startswith('"TIMESTAMP"') or line.strip().upper().startswith("TIMESTAMP")),
@@ -227,7 +276,7 @@ def _read_preamble_lines(file_path: str | Path) -> list[str]:
 
 def chart_config_path(
     logger: str,
-    config_dir: str | Path = LOGDEF_DIR,
+    config_dir: str | Path = CHARTDEF_DIR,
     location: str | None = None,
 ) -> Path | None:
     return next(
@@ -239,7 +288,7 @@ def chart_config_path(
 
 def _chart_config_candidates(
     logger: str,
-    config_dir: str | Path = LOGDEF_DIR,
+    config_dir: str | Path = CHARTDEF_DIR,
     location: str | None = None,
 ) -> list[Path]:
     config_path = Path(config_dir)
@@ -252,17 +301,16 @@ def _chart_config_candidates(
     candidates = []
     seen: set[str] = set()
     for name in names:
-        for extension in (".chtdef", ".logdef"):
-            candidate = config_path / f"{name}{extension}"
-            if candidate.name.casefold() not in seen:
-                candidates.append(candidate)
-                seen.add(candidate.name.casefold())
+        candidate = config_path / f"{name}.chtdef"
+        if candidate.name.casefold() not in seen:
+            candidates.append(candidate)
+            seen.add(candidate.name.casefold())
     return candidates
 
 
 def load_chart_config(
     logger: str,
-    config_dir: str | Path = LOGDEF_DIR,
+    config_dir: str | Path = CHARTDEF_DIR,
     location: str | None = None,
 ) -> list[dict[str, Any]]:
     path = chart_config_path(logger, config_dir, location)
@@ -272,6 +320,7 @@ def load_chart_config(
 
 
 def load_chart_config_file(path: Path) -> list[dict[str, Any]]:
+    validate_chart_path(path)
     return parse_chart_config(path.read_text(encoding="utf-8"), path)
 
 
@@ -284,7 +333,7 @@ def parse_chart_config(content: str, path: Path) -> list[dict[str, Any]]:
         fields = parse_chart_fields(line, path.name, line_number)
         name, chart_type, columns, minimum, maximum, number_format, tab_color = fields[:7]
         trend, line_color = parse_chart_options(fields)
-        configured_columns = [column.strip() for column in columns.split(",") if column.strip()]
+        configured_columns = [column for column in parse_chart_columns(columns) if column]
         configured_columns = migrate_legacy_line_color(chart_type, configured_columns, line_color)
         charts.append({
             "name": name,
@@ -337,7 +386,7 @@ def _resolve_scatter_header(headers: dict[str, str], configured: str) -> str:
         return headers[configured_name.upper()]
     names = [name.strip() for name in configured_name.split("|")]
     if any(not name for name in names):
-        raise ValueError(t("logdef.scatter_invalid_names"))
+        raise ValueError(t("chart_editor.scatter_invalid_names"))
     for name in names:
         lookup_name, _, _ = parse_configured_column(name)
         column = headers.get(lookup_name.upper())
@@ -402,6 +451,17 @@ def _x_values(series: pd.Series) -> tuple[pd.Series, bool]:
     if numbers.notna().sum() >= max(2, int(len(series) * 0.5)):
         return numbers, False
     return pd.Series(range(len(series)), index=series.index), False
+
+
+def _sensor_x_values(series: pd.Series) -> tuple[pd.Series, bool]:
+    threshold = max(1, math.ceil(len(series) * 0.5))
+    dates = pd.to_datetime(series, format="mixed", errors="coerce")
+    if dates.notna().sum() >= threshold:
+        return dates, True
+    numbers = pd.to_numeric(series, errors="coerce")
+    if numbers.notna().sum() >= threshold:
+        return numbers, False
+    raise ValueError(t("import_manager.invalid_time", default="The selected time column has no usable time values."))
 
 
 def _align_zero_axes(primary: Any, secondary: Any) -> None:
@@ -768,10 +828,16 @@ class ReadOnlyCellSelection:
 
 
 class CampbellViewer:
-    def __init__(self, root: tk.Tk, data: pd.DataFrame, source: Path, logger: str):
+    def __init__(
+        self, root: tk.Tk, data: pd.DataFrame, source: Path, logger: str,
+        sensor_frames: dict[str, pd.DataFrame] | None = None,
+    ):
         self.root = root
         self._tool_windows: dict[str, tk.Toplevel] = {}
         self.data = data
+        self.sensor_frames = sensor_frames or {}
+        self.sensor_id = next((key for key, frame in self.sensor_frames.items() if frame is data), None)
+        self._sensor_removed_columns: dict[str | None, set[str]] = {}
         self.source = source
         self.logger = logger
         self.location = logger_and_location_from_filename(source)[1]
@@ -947,7 +1013,8 @@ class CampbellViewer:
         ttk.Button(toolbar, text=t("toolbar.open_data"), command=self._choose_another_file).pack(side="left")
         ttk.Button(toolbar, text=t("definition_set.manage"), command=self._manage_definition_sets).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text=t("toolbar.manage_columns"), command=self._manage_columns).pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text=t("toolbar.logdef_editor"), command=self._open_logdef_editor).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text=t("toolbar.import_profiles", default="Import Profiles"), command=self._open_import_manager).pack(side="left", padx=(8, 0))
+        ttk.Button(toolbar, text=t("toolbar.chart_editor"), command=self._open_chart_editor).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text=t("toolbar.formula_editor"), command=self._open_formula_editor).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text=t("toolbar.pivots"), command=self._open_pivot_editor).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text=t("toolbar.modelling"), command=self._open_modelling).pack(side="left", padx=(8, 0))
@@ -971,6 +1038,7 @@ class CampbellViewer:
         self.status = tk.StringVar(value=t("status.rows_logger", rows=f"{len(self.data):,}", logger=self.logger))
         ttk.Label(toolbar, textvariable=self.status, style="Toolbar.TLabel").pack(side="right")
         tabbar = ttk.Frame(self.root)
+        self.tabbar = tabbar
         tabbar.pack(fill="x", padx=10)
         ttk.Button(tabbar, text="<", width=3, command=lambda: self.tab_canvas.xview_scroll(-2, "units")).pack(side="left")
         ttk.Button(tabbar, text=">", width=3, command=lambda: self.tab_canvas.xview_scroll(2, "units")).pack(side="right")
@@ -987,7 +1055,52 @@ class CampbellViewer:
         footer = ttk.Frame(self.root, padding=(10, 3))
         footer.pack(fill="x", side="bottom")
         ttk.Label(footer, text=t("footer.author")).pack(side="right")
-        self._shell_widgets = [toolbar, tabbar, self.notebook, footer]
+        self.sensor_bar = ttk.Frame(self.root)
+        ttk.Label(self.sensor_bar, text=t("import_manager.sensor", default="Sensor")).pack(side="left", padx=(10, 4))
+        self.sensor_choice = ttk.Combobox(self.sensor_bar, state="readonly", width=25)
+        self.sensor_choice.pack(side="left")
+        self.sensor_choice.bind("<<ComboboxSelected>>", self._change_sensor)
+        self._refresh_sensor_selector()
+        self._shell_widgets = [toolbar, self.sensor_bar, tabbar, self.notebook, footer]
+
+    def _refresh_sensor_selector(self) -> None:
+        if self.sensor_frames and self.source.suffix.lower() == ".81x":
+            sensors = list(self.sensor_frames)
+            all_label = t("import_manager.all_sensors", default="All")
+            while all_label in self.sensor_frames:
+                all_label += " "
+            self.sensor_choice.configure(values=[all_label, *sensors])
+            self.sensor_choice.current(0 if self.sensor_id is None else sensors.index(self.sensor_id) + 1)
+            self.sensor_bar.pack(fill="x", padx=10, before=self.tabbar)
+        else:
+            self.sensor_choice.configure(values=[])
+            self.sensor_choice.set("")
+            self.sensor_bar.pack_forget()
+
+    def _change_sensor(self, _event: object = None) -> None:
+        index = self.sensor_choice.current()
+        sensors = list(self.sensor_frames)
+        if index < 0 or index > len(sensors):
+            return
+        selected = None if index == 0 else sensors[index - 1]
+        if selected == self.sensor_id:
+            return
+        self._finish_cell_edit(save=True)
+        if self.sensor_id is not None:
+            self.sensor_frames[self.sensor_id] = self.data
+        else:
+            for frame in self.sensor_frames.values():
+                for column in self.data.columns:
+                    frame[column] = self.data.loc[frame.index, column]
+        self._sensor_removed_columns[self.sensor_id] = self.removed_columns
+        self.sensor_id = selected
+        self.data = combine_sensor_frames(self.sensor_frames) if selected is None else self.sensor_frames[selected]
+        self.removed_columns = self._sensor_removed_columns.get(selected, set())
+        self.page = self.data2_page = self.pivot_page = 0
+        self._data_changed = False
+        self.status.set(t("status.rows_logger", rows=f"{len(self.data):,}", logger=self.logger))
+        self._populate_tabs()
+        self._last_selected_tab = self.notebook.select()
 
     def _change_language(self, index: int) -> None:
         code = self._language_codes[index]
@@ -1033,10 +1146,13 @@ class CampbellViewer:
         self._compute_pivots()
         self._add_pivot_tab()
         if self.no_definition_set:
-            specs = _raw_charts(self.chart_data)
+            if self.sensor_frames:
+                specs = self._sensor_default_charts()
+            else:
+                specs = _raw_charts(self.chart_data)
         else:
             specs = (load_chart_config_file(self.definition_path) if self.definition_path is not None
-                     else load_chart_config(self.logger, LOGDEF_DIR, location=self.location))
+                     else load_chart_config(self.logger, CHARTDEF_DIR, location=self.location))
             if not specs:
                 specs = _fallback_charts(self.chart_data)
         specs = self._without_removed_columns(specs)
@@ -1057,7 +1173,7 @@ class CampbellViewer:
         failed_charts: list[tuple[str, str, str]] = []
         definition_path = self.definition_path
         if definition_path is None and not self.no_definition_set:
-            definition_path = chart_config_path(self.logger, LOGDEF_DIR, self.location)
+            definition_path = chart_config_path(self.logger, CHARTDEF_DIR, self.location)
         definition_file = (
             definition_path.name if definition_path is not None else t("definition_set.none")
         )
@@ -1081,10 +1197,17 @@ class CampbellViewer:
                 self.notebook.forget(page)
                 page.destroy()
                 columns = list(spec.get("columns", []))
-                if spec.get("type") not in {"scatter", "windroos"} and columns:
+                if spec.get("type") not in {"scatter", "xy_line", "windroos"} and columns:
                     columns = columns[1:]
                 column_names = ", ".join(str(column) for column in columns)
                 failed_charts.append((name, column_names, str(exc)))
+        if self.sensor_frames and self.source.suffix.lower() == ".81x" and failed_charts and len(self.notebook.tabs()) == 3:
+            defaults = self._without_removed_columns(self._sensor_default_charts())
+            if defaults:
+                spec = defaults[0]
+                page = ttk.Frame(self.notebook)
+                self.notebook.add(page, text=spec["name"], image=self._make_tab_image(spec["name"]), compound="center")
+                self._draw_chart(page, spec, headers, self.chart_data)
         self._refresh_tab_strip()
         if len(self.notebook.tabs()) > 3:
             self.notebook.select(self.notebook.tabs()[3])
@@ -1104,6 +1227,21 @@ class CampbellViewer:
             )
             self.root.after(200, lambda: messagebox.showwarning(t("chart.skipped_title"), message, parent=self.root))
 
+    def _sensor_default_charts(self) -> list[dict[str, Any]]:
+        numeric_columns = [
+            str(column) for column in self.chart_data.columns[1:]
+            if pd.to_numeric(self.chart_data[column], errors="coerce").notna().any()
+        ]
+        if not numeric_columns:
+            return []
+        return [{
+            "name": self.sensor_id or t("tab.charts"),
+            "type": "line",
+            "columns": [str(self.chart_data.columns[0]), *numeric_columns],
+            "minimum": None, "maximum": None, "number_format": "0.0",
+            "tab_color": "", "raw_single": True,
+        }]
+
     def _without_removed_columns(self, specs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not self.removed_columns:
             return specs
@@ -1118,7 +1256,7 @@ class CampbellViewer:
             if not columns:
                 kept.append(spec)
                 continue
-            if spec.get("type") == "scatter":
+            if spec.get("type") in {"scatter", "xy_line"}:
                 remaining = ["|".join(name for name in column.split("|") if not is_removed(name))
                              for column in columns]
                 if all(remaining):
@@ -1990,7 +2128,7 @@ class CampbellViewer:
         self.status.set(t("status.cell_changed", row=row_position + 1, column=column))
 
     def _save_data(self) -> None:
-        original_extension = self.source.suffix or ".dat"
+        original_extension = ".csv" if self.source.suffix.lower() == ".81x" else self.source.suffix or ".dat"
         target = filedialog.asksaveasfilename(
             parent=self.root,
             title=t("dialog.save_data"),
@@ -2002,6 +2140,8 @@ class CampbellViewer:
         if not target:
             return
         try:
+            if self.source.suffix.lower() == ".81x" and Path(target).resolve() == self.source.resolve():
+                raise ValueError(t("import_manager.source_overwrite", default="The original 81x file cannot be overwritten by a sensor sheet."))
             delimiter = self.data.attrs.get("generic_csv")
             with open(target, "w", encoding="utf-8", newline="") as handle:
                 if delimiter:
@@ -2171,6 +2311,10 @@ class CampbellViewer:
             is_wind_rose = True
         elif chart_type == "scatter":
             self._draw_scatter(axes, spec, headers, data)
+            axes_list = [axes]
+            is_wind_rose = False
+        elif chart_type == "xy_line":
+            self._draw_xy_line(axes, spec, headers, data)
             axes_list = [axes]
             is_wind_rose = False
         elif chart_type in {"bar_grouped", "bar_range", "bar_grouped_range"}:
@@ -2483,6 +2627,9 @@ class CampbellViewer:
         elif spec["type"] == "scatter":
             self._draw_scatter(axes, spec, headers, self.chart_data)
             restored_axes = [axes]
+        elif spec["type"] == "xy_line":
+            self._draw_xy_line(axes, spec, headers, self.chart_data)
+            restored_axes = [axes]
         elif spec["type"] in {"bar_grouped", "bar_range", "bar_grouped_range"}:
             self._draw_special_bars(axes, spec, headers, self.chart_data)
             restored_axes = [axes]
@@ -2663,7 +2810,9 @@ class CampbellViewer:
         if len(columns) < 2:
             raise ValueError(t("err.line_chart_needs_columns"))
         x_column, _ = _resolve_header(headers, columns[0])
-        x_values, is_date = _x_values(data[x_column])
+        x_values, is_date = (
+            _sensor_x_values(data[x_column]) if self.source.suffix.lower() == ".81x" else _x_values(data[x_column])
+        )
         if not is_date and any(
             headers.get(parse_configured_column(name)[0].upper()) in self.pivot_columns
             for name in columns[1:]
@@ -2802,8 +2951,29 @@ class CampbellViewer:
         headers: dict[str, str],
         data: pd.DataFrame,
     ) -> None:
+        self._draw_xy(axes, spec, headers, data, connect_points=False)
+
+    def _draw_xy_line(
+        self,
+        axes: Any,
+        spec: dict[str, Any],
+        headers: dict[str, str],
+        data: pd.DataFrame,
+    ) -> None:
+        self._draw_xy(axes, spec, headers, data, connect_points=True)
+
+    def _draw_xy(
+        self,
+        axes: Any,
+        spec: dict[str, Any],
+        headers: dict[str, str],
+        data: pd.DataFrame,
+        *,
+        connect_points: bool,
+    ) -> None:
         if len(spec["columns"]) != 2:
-            raise ValueError(t("err.scatter_needs_two"))
+            error_key = "err.xy_needs_two" if connect_points else "err.scatter_needs_two"
+            raise ValueError(t(error_key))
         y_column = _resolve_scatter_header(headers, spec["columns"][0])
         x_column = _resolve_scatter_header(headers, spec["columns"][1])
         x_period = self.pivot_columns.get(x_column)
@@ -2822,14 +2992,28 @@ class CampbellViewer:
             matched = y_points.merge(x_points, on="time", how="inner")
             x_values, y_values, row_indices = matched["x"], matched["y"], matched["row"]
         valid = x_values.notna() & y_values.notna() & np.isfinite(x_values) & np.isfinite(y_values)
-        points = axes.scatter(x_values[valid], y_values[valid], s=10, alpha=0.55, color=LINE_COLORS[0], edgecolors="none")
+        if connect_points:
+            points, = axes.plot(
+                x_values[valid],
+                y_values[valid],
+                color=LINE_COLORS[0],
+                linewidth=1.0,
+                marker="o",
+                markersize=3,
+            )
+        else:
+            points = axes.scatter(
+                x_values[valid], y_values[valid], s=10, alpha=0.55,
+                color=LINE_COLORS[0], edgecolors="none",
+            )
         points._campbell_row_indices = list(row_indices[valid])
         points._campbell_column = y_column
         axes.set_xlabel(self._axis_label_with_units(x_column, [x_column], data))
         axes.set_ylabel(self._axis_label_with_units(y_column, [y_column], data))
         axes.grid(True, color="#DCE2E8", linewidth=0.7)
         if not valid.any():
-            raise ValueError(t("err.scatter_no_numeric"))
+            error_key = "err.xy_no_numeric" if connect_points else "err.scatter_no_numeric"
+            raise ValueError(t(error_key))
         if spec.get("trend") == "linear":
             x = x_values[valid].to_numpy(dtype=float)
             y = y_values[valid].to_numpy(dtype=float)
@@ -3126,7 +3310,7 @@ class CampbellViewer:
         if path is not None:
             folder = FUNCTION_DIR / path.stem.upper()
             return folder if folder.is_dir() else FUNCTION_DIR
-        active = chart_config_path(self.logger, LOGDEF_DIR, self.location)
+        active = chart_config_path(self.logger, CHARTDEF_DIR, self.location)
         folder = FUNCTION_DIR / active.stem.upper() if active else None
         return folder if folder is not None and folder.is_dir() else FUNCTION_DIR
 
@@ -3141,7 +3325,7 @@ class CampbellViewer:
     def _restore_definition_choice(self) -> None:
         self.definition_path = None
         failed: list[str] = []
-        candidates = _chart_config_candidates(self.logger, LOGDEF_DIR, self.location)
+        candidates = _chart_config_candidates(self.logger, CHARTDEF_DIR, self.location)
         try:
             remembered = get_definition_set(self.logger)
         except (OSError, ValueError) as exc:
@@ -3228,7 +3412,7 @@ class CampbellViewer:
         if focus_registered_window(self._tool_windows, "definition_sets"):
             return
         manager = DefinitionSetManager(
-            self.root, LOGDEF_DIR, FORMULA_DIR, PIVOT_DIR, PIVOT_FORMULA_DIR,
+            self.root, CHARTDEF_DIR, FORMULA_DIR, PIVOT_DIR, PIVOT_FORMULA_DIR,
             FUNCTION_DIR, self._apply_definition_set, self._definition_set_changed,
             initial_path=self.definition_path, on_clear=self._use_no_definition_set, logger=self.logger,
         )
@@ -3238,6 +3422,8 @@ class CampbellViewer:
     def _definition_set_changed(
         self, action: str, previous: Path, current: Path | None,
     ) -> None:
+        if action == "add":
+            return
         try:
             update_definition_set_paths(previous, current)
         except (OSError, ValueError) as exc:
@@ -3294,17 +3480,12 @@ class CampbellViewer:
         return [str(column) for column in self.chart_data.columns] + list(self.pivot_columns)
 
     def _save_definition_set(self, path: Path, content: str) -> bool:
-        if path.suffix.casefold() == ".logdef":
-            path = path.with_suffix(".chtdef")
+        validate_chart_path(path)
         logger, location = self._definition_identity()
         active = None if self.no_definition_set else (
-            self.definition_path or chart_config_path(self.logger, LOGDEF_DIR, self.location)
+            self.definition_path or chart_config_path(self.logger, CHARTDEF_DIR, self.location)
         )
-        legacy_pair = (
-            active is not None
-            and {active.suffix.casefold(), path.suffix.casefold()} == {".logdef", ".chtdef"}
-        )
-        if (active is not None and active.resolve() != path.resolve() and not legacy_pair
+        if (active is not None and active.resolve() != path.resolve()
                 and active.stem.casefold() == path.stem.casefold()):
             raise ValueError(t("definition_set.same_name", name=path.stem))
         parse_chart_config(content, path)
@@ -3344,15 +3525,15 @@ class CampbellViewer:
     def _saved_definition_set(self, path: Path) -> None:
         self._apply_definition_set(path)
 
-    def _open_logdef_editor(self) -> None:
+    def _open_chart_editor(self) -> None:
         if focus_registered_window(self._tool_windows, "chart_definitions"):
             return
-        from logdef_editor import LogdefEditor
-        editor = LogdefEditor(
+        from chart_editor import ChartEditor
+        editor = ChartEditor(
             self.root,
             [str(c) for c in self.chart_data.columns] + list(self.pivot_columns),
             self.logger,
-            LOGDEF_DIR,
+            CHARTDEF_DIR,
             location=self.location,
             initial_path=self.definition_path,
             on_saved=self._saved_definition_set,
@@ -3363,12 +3544,23 @@ class CampbellViewer:
         register_window(self._tool_windows, "chart_definitions", editor)
         editor.iconbitmap(str(application_icon_path()))
 
-    def _reload_logdef(self, path: Path) -> None:
-        active = chart_config_path(self.logger, LOGDEF_DIR, self.location)
+    def _open_import_manager(self) -> None:
+        if focus_registered_window(self._tool_windows, "import_manager"):
+            return
+        from import_manager_editor import ImportManagerEditor
+        profiles_dir = CONFIGS_DIR / "ImportProfiles"
+        # Pass available columns from the loaded data
+        available_columns = list(self.data.columns) if hasattr(self, 'data') else None
+        editor = ImportManagerEditor(self.root, profiles_dir, available_columns=available_columns, source_file=self.source)
+        register_window(self._tool_windows, "import_manager", editor)
+        editor.iconbitmap(str(application_icon_path()))
+
+    def _reload_chart(self, path: Path) -> None:
+        active = chart_config_path(self.logger, CHARTDEF_DIR, self.location)
         if active is None or active.resolve() != path.resolve():
             messagebox.showwarning(
-                t("logdef.title_new"),
-                t("logdef.saved_not_active", name=path.name),
+                t("chart_editor.title_new"),
+                t("chart_editor.saved_not_active", name=path.name),
                 parent=self.root,
             )
             return
@@ -3379,7 +3571,7 @@ class CampbellViewer:
         try:
             self._reload_formulas()
         except (OSError, ValueError, tk.TclError) as exc:
-            messagebox.showerror(t("logdef.title_new"), t("logdef.reload_failed", error=exc), parent=self.root)
+            messagebox.showerror(t("chart_editor.title_new"), t("chart_editor.reload_failed", error=exc), parent=self.root)
             return
         self._data_changed = False
         self.status.set(t("status.saved", name=path.name))
@@ -3701,23 +3893,27 @@ class CampbellViewer:
         window.grab_set()
 
     def _choose_another_file(self) -> None:
-        selected = filedialog.askopenfilename(
-            parent=self.root,
-            title=t("dialog.choose_dat"),
-            filetypes=[(t("filetype.data"), "*.dat *.csv *.txt"), (t("filetype.all"), "*.*")],
-            initialdir=get_last_dir(),
-        )
+        selected = choose_data_file(self.root, t("dialog.choose_dat"), get_last_dir())
         if not selected:
             return
         source = Path(selected)
         set_last_dir(source.parent)
         try:
-            data = read_dat_file(source)
+            data, sensor_frames = read_profiled_file(source)
             logger = logger_from_filename(source)
             location = logger_and_location_from_filename(source)[1]
             if logger in {"BM", "BRAS"}:
-                data = data.replace(["6999", "-6999", "7999", "-7999", "NAN", "INF"], float("nan"))
+                missing = ["6999", "-6999", "7999", "-7999", "NAN", "INF"]
+                if sensor_frames:
+                    sensor_frames = {key: frame.replace(missing, float("nan")) for key, frame in sensor_frames.items()}
+                    data = combine_sensor_frames(sensor_frames)
+                else:
+                    data = data.replace(missing, float("nan"))
             self.data, self.source, self.logger, self.location, self.page = data, source, logger, location, 0
+            self.sensor_frames = sensor_frames
+            self.sensor_id = None
+            self._sensor_removed_columns = {}
+            self._refresh_sensor_selector()
             self.station_constants_file = station_constants_path(logger, location, STATION_CONSTANTS_DIR)
             self.station_logger_defaults_file = station_defaults_path(logger, STATION_CONSTANTS_DIR)
             self._notified_station_fallbacks.clear()

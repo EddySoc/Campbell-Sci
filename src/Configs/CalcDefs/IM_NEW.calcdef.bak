@@ -1,0 +1,6 @@
+# name;formula
+# Excel-achtige formules. Kolommen: [Kolomnaam].
+O3 Abs;ABS([AVG_O3])
+SO2 Abs;ABS([AVG_SO2])
+NO Abs;ABS([AVG_NO])
+NO2 Abs;ABS([STD_NO2])

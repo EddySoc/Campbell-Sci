@@ -1,0 +1,19 @@
+# name;type;columns;minimum;maximum;number format;tab color
+# type=windroos: first column = wind direction; optional extra columns = concentrations (mean per direction); omit the line for loggers without a windrose.
+# tab color: hex code or a readable color name
+# line columns may end with @secondary and/or @color=#RRGGBB; no color uses automatic colors
+# optional eighth field: linear (scatter trendline); legacy chart colors are migrated to columns
+# optional ninth field: legacy line color after a scatter trendline
+# scatter: separate alternative column names for each axis with |, in preference order
+# xy_line: connects Y/X points in measurement order
+# column names containing commas are quoted; quotes inside names are doubled
+Pressure;line;Date,Pressure;;;0.0;
+Tchamp;line;Date,Tcham;;;0.0;
+TBench;line;Date,Tbench;;;0.0;
+RawCO2;line;Date,RAWCO2;;;0.0;
+RawH2O;line;Date,RAWH2O;;;0.0;
+Vin;line;Date,Vin;;;0.0;
+CO2;line;Date,CO2;;;0.0;
+H2O;line;Date,H2O;;;0.0;
+CDry;line;Date,Cdry;;;0.0;
+test;xy_line;H2O,RH;;;0.0;

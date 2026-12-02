@@ -1,0 +1,15 @@
+# name;type;columns;minimum;maximum;number format;tab color
+# type=windroos: first column = wind direction; optional extra columns = concentrations (mean per direction); omit the line for loggers without a windrose.
+# tab color: hex code or a readable color name
+# line columns may end with @secondary and/or @color=#RRGGBB; no color uses automatic colors
+# optional eighth field: linear (scatter trendline); legacy chart colors are migrated to columns
+# optional ninth field: legacy line color after a scatter trendline
+# scatter: separate alternative column names for each axis with |, in preference order
+# column names containing commas are quoted; quotes inside names are doubled
+Batterij;line;TMSTAMP,batt_volt_Min;;;0.0;
+A_Batt;line;TMSTAMP,"A_Batt(1)","A_Batt(3)";;;0.0;
+A_Ptemp;line;TMSTAMP,"A_PTemp(1)","A_PTemp(3)";;;0.0;
+A_Switch;line;TMSTAMP,"A_Switch(1)","A_Switch(3)";;;0.0;
+A_Par;line;TMSTAMP,"A_Par(1)";;;0.0;
+A_Air;line;TMSTAMP,"A_AirT(1)";;;0.0;
+A_Rh;line;TMSTAMP,"A_RH(1)";;;0.0;

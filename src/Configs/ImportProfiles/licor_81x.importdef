@@ -1,0 +1,14 @@
+{
+  "name": "LI-8100 (Licor)",
+  "file_extensions": [
+    ".81X"
+  ],
+  "delimiter": ",",
+  "skip_rows": 0,
+  "header_row": 0,
+  "timestamp_column": "Date",
+  "enabled_columns": [],
+  "column_mappings": [],
+  "metadata_prefix": "",
+  "sensor_id_field": "Port#"
+}

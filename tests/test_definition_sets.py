@@ -15,7 +15,7 @@ import definition_sets
 import settings
 import viewer
 from formulas import save_formulas
-from logdef_editor import LogdefEditor
+from chart_editor import ChartEditor
 from pivots import save_pivots
 
 
@@ -59,7 +59,7 @@ class DefinitionSetTests(unittest.TestCase):
         app.root, app.source, app.logger, app.location = Mock(), Path("BM.dat"), "BM", None
         charts = Path(self.settings_dir.name) / "charts"
         charts.mkdir()
-        with patch.object(viewer, "LOGDEF_DIR", charts), patch("viewer.messagebox.showwarning") as warning:
+        with patch.object(viewer, "CHARTDEF_DIR", charts), patch("viewer.messagebox.showwarning") as warning:
             app._restore_definition_choice()
         warning.assert_not_called()
         self.assertTrue(app.no_definition_set)
@@ -80,7 +80,7 @@ class DefinitionSetTests(unittest.TestCase):
             app.logger, app.location = viewer.logger_and_location_from_filename(app.source)
             app._set_definition_title = Mock()
 
-            with patch.object(viewer, "LOGDEF_DIR", charts):
+            with patch.object(viewer, "CHARTDEF_DIR", charts):
                 app._restore_definition_choice()
 
             self.assertEqual(app.definition_path, remembered)
@@ -101,7 +101,7 @@ class DefinitionSetTests(unittest.TestCase):
             app.logger, app.location = viewer.logger_and_location_from_filename(app.source)
             app.root.after.side_effect = lambda _delay, callback: callback()
 
-            with patch.object(viewer, "LOGDEF_DIR", charts), patch("viewer.messagebox.showwarning") as warning:
+            with patch.object(viewer, "CHARTDEF_DIR", charts), patch("viewer.messagebox.showwarning") as warning:
                 app._restore_definition_choice()
                 self.assertEqual(app.definition_path, station)
                 self.assertFalse(app.no_definition_set)
@@ -136,7 +136,7 @@ class DefinitionSetTests(unittest.TestCase):
                                  "RECORD": [1, 2], "wind": [3, 4], "empty": [None, None],
                                  "HOOGTE": [5, 6]})
             data.attrs["header_row_count"] = 0
-            with patch.object(viewer, "LOGDEF_DIR", charts), \
+            with patch.object(viewer, "CHARTDEF_DIR", charts), \
                  patch.object(viewer, "FORMULA_DIR", base / "formulas"), \
                  patch.object(viewer, "PIVOT_DIR", base / "pivots"), \
                  patch.object(viewer, "PIVOT_FORMULA_DIR", base / "pivot_formulas"), \
@@ -187,9 +187,9 @@ class DefinitionSetTests(unittest.TestCase):
                         self.assertEqual(second_app.calc_columns, [])
                     finally:
                         second_root.destroy()
-                    with patch.object(LogdefEditor, "iconbitmap"):
-                        app._open_logdef_editor()
-                    editor = next(child for child in root.winfo_children() if isinstance(child, LogdefEditor))
+                    with patch.object(ChartEditor, "iconbitmap"):
+                        app._open_chart_editor()
+                    editor = next(child for child in root.winfo_children() if isinstance(child, ChartEditor))
                     self.assertEqual(editor.loaded_path, chosen)
                     editor.destroy()
                     new_set = charts / "NEW.chtdef"
@@ -214,8 +214,7 @@ class DefinitionSetTests(unittest.TestCase):
             source = charts / "BMold.chtdef"
             source.write_text("chart", encoding="utf-8")
             (charts / "BMold.chtdef.bak").write_text("old chart", encoding="utf-8")
-            (charts / "BMold.logdef").write_text("legacy duplicate", encoding="utf-8")
-            (charts / "IM.logdef").write_text("legacy chart", encoding="utf-8")
+            (charts / "IM.chtdef").write_text("chart", encoding="utf-8")
             (formulas / "BMOLD.calcdef").write_text("formula", encoding="utf-8")
             (pivots / "BMOLD.pivotdef").write_text("pivot", encoding="utf-8")
             (pivot_formulas / "day" / "BMOLD.calcdef").write_text("pivot formula", encoding="utf-8")
@@ -269,6 +268,122 @@ class DefinitionSetTests(unittest.TestCase):
                 self.assertEqual([path.stem for path in manager.paths], ["BM_HYDRO", "BM_SOLAR"])
             finally:
                 window.destroy()
+
+    def test_manager_adds_first_empty_definition_set_and_loads_it(self) -> None:
+        from definition_set_manager import DefinitionSetManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            charts = base / "charts"
+            data = pd.DataFrame({"TIMESTAMP": ["2025-01-01"], "value": [1.0]})
+            data.attrs["header_row_count"] = 0
+            with patch.object(viewer, "CHARTDEF_DIR", charts), \
+                 patch.object(viewer, "FORMULA_DIR", base / "formulas"), \
+                 patch.object(viewer, "PIVOT_DIR", base / "pivots"), \
+                 patch.object(viewer, "PIVOT_FORMULA_DIR", base / "pivot_formulas"), \
+                 patch.object(viewer, "FUNCTION_DIR", base / "functions"), \
+                 patch.object(viewer.CampbellViewer, "_configure_window", lambda self: None), \
+                 patch.object(viewer.CampbellViewer, "_apply_window_icon", lambda self: None), \
+                 patch.object(viewer.CampbellViewer, "_activate_window", lambda self: None), \
+                 patch.object(viewer.CampbellViewer, "_notify_station_fallbacks", lambda self: None):
+                root = tk.Tk()
+                try:
+                    app = viewer.CampbellViewer(root, data, Path("BM.dat"), "BM")
+                    self.assertTrue(app.no_definition_set)
+                    manager = DefinitionSetManager(
+                        root, charts, base / "formulas", base / "pivots",
+                        base / "pivot_formulas", base / "functions",
+                        app._apply_definition_set, app._definition_set_changed,
+                        on_clear=app._use_no_definition_set, logger="BM",
+                    )
+                    self.assertEqual(str(manager.add_button.cget("state")), "normal")
+                    self.assertEqual(str(manager.load_button.cget("state")), "disabled")
+                    with patch.object(manager, "_ask_name", return_value="BM_NEW"):
+                        manager.add_button.invoke()
+                    created = charts / "BM_NEW.chtdef"
+                    self.assertEqual(created.read_text(encoding="utf-8"), "")
+                    self.assertTrue((base / "functions" / "BM_NEW" / ".definition-set").is_file())
+                    self.assertEqual(manager._selected_path(), created)
+                    manager.load_button.invoke()
+                    self.assertEqual(app.definition_path, created)
+                    self.assertFalse(app.no_definition_set)
+                    self.assertEqual(app.calc_columns, [])
+                    self.assertEqual(app.pivot_frames, {})
+                    self.assertEqual(settings.get_definition_set("BM"), str(created.resolve()))
+                    reload_root = tk.Toplevel(root)
+                    try:
+                        reloaded = viewer.CampbellViewer(reload_root, data, Path("BM.dat"), "BM")
+                        self.assertEqual(reloaded.definition_path, created)
+                        self.assertFalse(reloaded.no_definition_set)
+                    finally:
+                        reload_root.destroy()
+                finally:
+                    root.destroy()
+
+    def test_adding_empty_set_rejects_mismatched_names_and_existing_assets(self) -> None:
+        from definition_set_manager import DefinitionSetManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            formulas = base / "formulas"
+            formulas.mkdir()
+            existing = formulas / "BM_TAKEN.calcdef"
+            existing.write_text("existing", encoding="utf-8")
+            root = tk.Tk()
+            try:
+                manager = DefinitionSetManager(
+                    root, base / "charts", formulas, base / "pivots",
+                    base / "pivot_formulas", base / "functions",
+                    Mock(return_value=True), Mock(), logger="BM",
+                )
+                with patch.object(manager, "_ask_name", return_value="WX_NEW"), \
+                     patch("definition_set_manager.messagebox.showerror") as error:
+                    manager.add_button.invoke()
+                    error.assert_called_once()
+                with patch.object(manager, "_ask_name", return_value="BM_TAKEN"), \
+                     patch("definition_set_manager.messagebox.showerror") as error:
+                    manager.add_button.invoke()
+                    error.assert_called_once()
+                self.assertEqual(existing.read_text(encoding="utf-8"), "existing")
+                self.assertFalse((base / "charts" / "BM_TAKEN.chtdef").exists())
+            finally:
+                root.destroy()
+
+    def test_copy_does_not_change_remembered_active_set(self) -> None:
+        first = Path(self.settings_dir.name) / "BM_FIRST.chtdef"
+        copied = Path(self.settings_dir.name) / "BM_COPY.chtdef"
+        settings.set_definition_set("BM", first)
+        app = viewer.CampbellViewer.__new__(viewer.CampbellViewer)
+        app.definition_path = first
+        app._definition_set_changed("add", first, copied)
+        self.assertEqual(settings.get_definition_set("BM"), str(first.resolve()))
+        self.assertEqual(app.definition_path, first)
+
+    def test_manager_add_still_copies_selected_set(self) -> None:
+        from definition_set_manager import DefinitionSetManager
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            charts = base / "charts"
+            charts.mkdir()
+            source = charts / "BM_FIRST.chtdef"
+            source.write_text("original", encoding="utf-8")
+            root = tk.Tk()
+            try:
+                changed = Mock()
+                manager = DefinitionSetManager(
+                    root, charts, base / "formulas", base / "pivots",
+                    base / "pivot_formulas", base / "functions",
+                    Mock(return_value=True), changed, initial_path=source, logger="BM",
+                )
+                with patch.object(manager, "_ask_name", return_value="BM_COPY"):
+                    manager.add_button.invoke()
+                created = charts / "BM_COPY.chtdef"
+                self.assertEqual(created.read_text(encoding="utf-8"), "original")
+                self.assertEqual(manager._selected_path(), created)
+                changed.assert_called_once_with("add", source, created)
+            finally:
+                root.destroy()
 
     def test_definition_set_manager_loads_set_on_double_click(self) -> None:
         from definition_set_manager import DefinitionSetManager
@@ -403,7 +518,7 @@ class DefinitionSetTests(unittest.TestCase):
             save_formulas(pivot_formulas / "day" / "BM.calcdef", [{"name": "P2", "expression": "[P] * 2"}])
             data = pd.DataFrame({"time": ["2025-01-01", "2025-01-02"], "X": [1, 3]})
             data.attrs["header_row_count"] = 0
-            with patch.object(viewer, "LOGDEF_DIR", logs), patch.object(viewer, "FORMULA_DIR", formulas), \
+            with patch.object(viewer, "CHARTDEF_DIR", logs), patch.object(viewer, "FORMULA_DIR", formulas), \
                     patch.object(viewer, "PIVOT_DIR", pivots), patch.object(viewer, "PIVOT_FORMULA_DIR", pivot_formulas), \
                     patch.object(viewer, "FUNCTION_DIR", functions), \
                     patch.object(viewer.CampbellViewer, "_configure_window", lambda self: self.root.geometry("700x400")), \
@@ -427,11 +542,11 @@ class DefinitionSetTests(unittest.TestCase):
                         self.assertEqual((formulas / "BM.calcdef").read_bytes(), before_formula)
                     finally:
                         location_root.destroy()
-                    with patch.object(LogdefEditor, "iconbitmap"):
-                        app._open_logdef_editor()
-                    editor = next(child for child in root.winfo_children() if isinstance(child, LogdefEditor))
+                    with patch.object(ChartEditor, "iconbitmap"):
+                        app._open_chart_editor()
+                    editor = next(child for child in root.winfo_children() if isinstance(child, ChartEditor))
                     copy = logs / "CUSTOM.chtdef"
-                    with patch("logdef_editor.filedialog.asksaveasfilename", return_value=str(copy)):
+                    with patch("chart_editor.filedialog.asksaveasfilename", return_value=str(copy)):
                         editor._save(save_as=True)
                     root.update()
                     self.assertEqual(app.definition_path, copy)
@@ -461,11 +576,11 @@ class DefinitionSetTests(unittest.TestCase):
                     confirm.assert_called_once()
                     self.assertTrue(original.read_text(encoding="utf-8").startswith("Old;"))
 
-                    bras = logs / "BRAS.logdef"
+                    bras = logs / "BRAS.chtdef"
                     bras.write_text("Data;line;time,X;;;0.0;\n", encoding="utf-8")
-                    editor = LogdefEditor(root, list(app.chart_data.columns), "BM", logs,
+                    editor = ChartEditor(root, list(app.chart_data.columns), "BM", logs,
                                           initial_path=copy, on_opened=app._editor_opened_definition_set)
-                    with patch("logdef_editor.filedialog.askopenfilename", return_value=str(bras)):
+                    with patch("chart_editor.filedialog.askopenfilename", return_value=str(bras)):
                         editor._open()
                     self.assertEqual(editor.loaded_path, bras)
                     self.assertEqual(app.definition_path, bras)
@@ -482,7 +597,7 @@ class DefinitionSetTests(unittest.TestCase):
                     self.assertFalse(stale.exists())
                     self.assertTrue(stale.with_name(stale.name + ".bak").is_file())
                     self.assertTrue((functions / "NEW" / ".definition-set").is_file())
-                    invalid = logs / "BAD.logdef"
+                    invalid = logs / "BAD.chtdef"
                     invalid.write_text("broken\n", encoding="utf-8")
                     with patch("viewer.messagebox.showerror") as error:
                         self.assertFalse(app._apply_definition_set(invalid))

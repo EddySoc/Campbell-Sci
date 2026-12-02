@@ -182,7 +182,6 @@ def prepare_external_configs() -> None:
             destination.mkdir(parents=True, exist_ok=True)
         elif not destination.exists():
             legacy_extensions = {
-                ".chtdef": (".logdef",),
                 ".calcdef": (".caldef", ".formuladef"),
             }.get(source.suffix.casefold(), ())
             if any(destination.with_suffix(extension).is_file() for extension in legacy_extensions):

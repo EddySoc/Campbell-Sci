@@ -32,6 +32,13 @@ def _load_table(code: str) -> dict[str, str]:
             key, separator, value = line.partition("=")
             if separator:
                 table[key.strip()] = value.strip().replace("\\n", "\n")
+        for key, value in list(table.items()):
+            if key.startswith("logdef."):
+                table.setdefault("chart_editor." + key[len("logdef."):], value)
+            elif key == "toolbar.logdef_editor":
+                table.setdefault("toolbar.chart_editor", value)
+            elif key == "err.invalid_logdef_line":
+                table.setdefault("err.invalid_chart_line", value)
         _tables[code] = table
     return _tables[code]
 

@@ -9,7 +9,7 @@ import uuid
 from formulas import formula_source_path
 from pivots import PERIODS, pivot_path
 
-_CHART_EXTENSIONS = (".chtdef", ".logdef")
+_CHART_EXTENSIONS = (".chtdef",)
 _FORMULA_EXTENSIONS = (".calcdef", ".caldef", ".formuladef")
 
 
@@ -93,6 +93,21 @@ def _require_unused_name(
 
 def _renamed_file(path: Path, source_name: str, target_name: str) -> Path:
     return path.with_name(target_name + path.name[len(source_name):])
+
+
+def create_definition_set(
+    name: str, chart_dir: Path, formula_dir: Path, pivot_dir: Path,
+    pivot_formula_dir: Path, function_dir: Path,
+) -> Path:
+    name = _require_unused_name(
+        name, chart_dir, formula_dir, pivot_dir, pivot_formula_dir, function_dir,
+    )
+    target = chart_dir / f"{name}.chtdef"
+    write_snapshot({
+        target: b"",
+        function_dir / name.upper() / ".definition-set": b"1\n",
+    })
+    return target
 
 
 def duplicate_definition_set(
@@ -240,14 +255,14 @@ def delete_definition_set(
 
 
 def snapshot_files(
-    target: Path, logdef: str, logger: str, location: str | None,
+    target: Path, chart_content: str, logger: str, location: str | None,
     formula_dir: Path, pivot_dir: Path, pivot_formula_dir: Path,
     function_source: Path, function_dir: Path, exact_source: bool = False, empty_source: bool = False,
 ) -> dict[Path, bytes | None]:
     name = target.stem.upper()
     if not name or name in {".", ".."}:
         raise ValueError("Invalid definition set name")
-    files: dict[Path, bytes | None] = {target: logdef.encode("utf-8")}
+    files: dict[Path, bytes | None] = {target: chart_content.encode("utf-8")}
 
     def copy(source: Path, destination: Path) -> None:
         files[destination] = source.read_bytes() if not empty_source and source.exists() else None

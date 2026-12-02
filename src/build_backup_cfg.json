@@ -1,0 +1,25 @@
+{
+    "combined_tool": {
+        "project_dir": "C:/Python_W_new/Campbell_Sci_new/src",
+        "entry_script": "C:/Python_W_new/Campbell_Sci_new/src\\main.py",
+        "app_name": "Campbel Sci Suite",
+        "build_mode": "Onefile",
+        "windowed": true,
+        "spec_file": "C:/Python_W_new/Campbell_Sci_new/src\\Campbel Sci Viewer.onefile.spec",
+        "build_type": "Onefile",
+        "output_dir": "C:/Python_W_new/Builds/Campbel Sci Viewer",
+        "clean_build": true,
+        "console_mode": false,
+        "upx_compression": true,
+        "icon_path": "C:/Python_W_new/Campbell_Sci_new/screenshots/CampBell Icon.ico",
+        "python_exe": "C:/Python_W_new/Campbell_Sci_new/src/.venv/Scripts/python.exe",
+        "change_description": "sneller laden"
+    },
+    "backup_tab": {
+        "backup_dir": "C:/Python_W_new/Backups/Campbell_sci",
+        "include_venv": false,
+        "include_pycache": false,
+        "include_builds": false,
+        "backup_after_build": true
+    }
+}

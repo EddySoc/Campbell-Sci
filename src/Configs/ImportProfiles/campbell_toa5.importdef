@@ -1,0 +1,14 @@
+{
+  "name": "Campbell TOA5",
+  "file_extensions": [
+    ".dat"
+  ],
+  "delimiter": ",",
+  "skip_rows": 0,
+  "header_row": 0,
+  "timestamp_column": "TIMESTAMP",
+  "enabled_columns": [],
+  "column_mappings": [],
+  "metadata_prefix": "",
+  "sensor_id_field": ""
+}

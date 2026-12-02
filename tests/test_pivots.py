@@ -497,7 +497,7 @@ class ViewerPivotTests(unittest.TestCase):
             )
             save_pivots(path / "UNIT.pivotdef", [{"name": "daily", "column": "value", "period": "day", "aggregation": "mean"}])
             save_formulas(path / "formulas" / "day" / "UNIT.calcdef", [{"name": "twice", "expression": "[daily] * 2"}])
-            with patch.object(viewer, "PIVOT_DIR", path), patch.object(viewer, "LOGDEF_DIR", charts), \
+            with patch.object(viewer, "PIVOT_DIR", path), patch.object(viewer, "CHARTDEF_DIR", charts), \
                     patch.object(viewer, "get_definition_set", return_value=None), \
                     patch.object(viewer, "PIVOT_FORMULA_DIR", path / "formulas"), \
                     patch.object(viewer, "FORMULA_DIR", path / "calc"), patch.object(viewer, "FUNCTION_DIR", path / "functions"), \

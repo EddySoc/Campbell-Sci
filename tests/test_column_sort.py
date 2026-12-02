@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from column_sort import ColumnComboSort, ColumnListSort
 from formula_editor import FormulaEditor
-from logdef_editor import LogdefEditor
+from chart_editor import ChartEditor
 from pivot_editor import PivotEditor
 from viewer import CampbellViewer
 
@@ -55,19 +55,19 @@ class ColumnSortTests(unittest.TestCase):
         data = pd.DataFrame({"time": ["2025-01-01"], "z": [1], "Alpha": [2], "beta": [3]})
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
-            logdef = LogdefEditor(self.root, list(data.columns), "TEST", path)
-            logdef.column_sort.button.invoke()
-            self.assertEqual(logdef.available.get(0, "end"), ("Alpha", "beta", "time", "z"))
-            logdef.available.selection_set(0)
-            logdef._assign(False)
-            self.assertEqual(logdef.selected.get(0, "end"), ("Alpha",))
-            logdef.selected.delete(0, "end")
-            logdef.available.selection_set(3)
-            logdef._assign(False)
-            self.assertEqual(logdef.selected.get(0, "end"), ("z", "Alpha"))
-            logdef.column_sort.button.invoke()
-            self.assertEqual([logdef.available.get(i) for i in logdef.available.curselection()], ["z", "Alpha"])
-            self.assertEqual(logdef.selected.get(0, "end"), ("z", "Alpha"))
+            chart_editor = ChartEditor(self.root, list(data.columns), "TEST", path)
+            chart_editor.column_sort.button.invoke()
+            self.assertEqual(chart_editor.available.get(0, "end"), ("Alpha", "beta", "time", "z"))
+            chart_editor.available.selection_set(0)
+            chart_editor._assign(False)
+            self.assertEqual(chart_editor.selected.get(0, "end"), ("Alpha",))
+            chart_editor.selected.delete(0, "end")
+            chart_editor.available.selection_set(3)
+            chart_editor._assign(False)
+            self.assertEqual(chart_editor.selected.get(0, "end"), ("z", "Alpha"))
+            chart_editor.column_sort.button.invoke()
+            self.assertEqual([chart_editor.available.get(i) for i in chart_editor.available.curselection()], ["z", "Alpha"])
+            self.assertEqual(chart_editor.selected.get(0, "end"), ("z", "Alpha"))
 
             formula = FormulaEditor(self.root, data, 0, "TEST", path)
             formula.column_sort.button.invoke()

@@ -1,0 +1,8 @@
+# name;type;columns;minimum;maximum;number format;tab color
+# type=windroos: first column = wind direction; optional extra columns = concentrations (mean per direction); omit the line for loggers without a windrose.
+# tab color: hex code or a readable color name
+# line columns may end with @secondary and/or @color=#RRGGBB; no color uses automatic colors
+# optional eighth field: linear (scatter trendline); legacy chart colors are migrated to columns
+# optional ninth field: legacy line color after a scatter trendline
+# scatter: separate alternative column names for each axis with |, in preference order
+Data 1;line;TMSTAMP,SDI_Data(1,1),SDI_Data(1,2),SDI_Data(1,3),SDI_Data(1,4),SDI_Data(1,5),SDI_Data(1,6);;;0.0;

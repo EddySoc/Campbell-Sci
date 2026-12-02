@@ -1,0 +1,7 @@
+# name;type;columns;minimum;maximum;number format;tab color
+# type=windroos: first column = wind direction; optional extra columns = concentrations (mean per direction); omit the line for loggers without a windrose.
+# tab color: hex code or a readable color name
+# optional eighth field: linear (scatter trendline)
+Radiation;line;TIMESTAMP,Total_Rad_Avg,Diffuse_Rad_Avg;;;0.0;
+SolarRad;line;TIMESTAMP,Solar_R_I_Avg,Solar_R_R_Avg,IR_R_I_Avg,IR_R_R_Avg,Solar_Net_Avg,IR_Net_Avg,Total_Net_Avg;;;0.0;
+Albedo;line;TIMESTAMP,Albedo_Avg;;;0.0;
