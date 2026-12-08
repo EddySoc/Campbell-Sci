@@ -1,51 +1,51 @@
 # Campbell Sci Viewer Only
 
-De aparte Windows-app bevat de datasheet, grafieken, charteditor en
-importprofiel-editor. De knop voor kolombeheer, de Calc- en Pivot-tabbladen
-en de overige editors zijn niet beschikbaar. Grafieken gebruiken uitsluitend
-kolommen uit de ingelezen data; berekende en pivotkolommen zijn niet beschikbaar.
-Grafieken die zulke kolommen nodig hebben worden met een melding overgeslagen.
+This standalone Windows app includes the data table, charts, Chart Editor and
+import profile editor. Column management, the Calc and Pivot tabs, and the
+other editors are not available. Charts use only columns from the imported
+data; calculated and pivot columns are not available. Charts requiring those
+columns are skipped with a notification.
 
-De screenshots hieronder tonen de bestaande interface van de volledige app;
-sommige knoppen en tabbladen zijn in Viewer Only niet beschikbaar.
+The screenshots below show the existing interface of the full application;
+some buttons and tabs are not available in Viewer Only.
 
 ![Datasheet](../screenshots/Datasheet.png)
 
-![Grafiek met zoom en navigatie](../screenshots/Graph%20Zoom%20pan.png)
+![Chart zoom and navigation](../screenshots/Graph%20Zoom%20pan.png)
 
 ![Chart Editor](../screenshots/Chart%20Editor.png)
 
-## Downloaden en gebruiken
+## Download and use
 
 Download [Campbell Sci Viewer Only V1](https://github.com/EddySoc/Campbell-Sci/releases/tag/V1.0),
-pak het ZIP-bestand uit en start `Campbell Sci Viewer Only.exe`. Python en de
-volledige app zijn niet nodig. Zie de [Campbell Sci Suite V2](https://github.com/EddySoc/Campbell-Sci/releases/tag/V2)
-voor de volledige versie.
+extract the ZIP file, and run `Campbell Sci Viewer Only.exe`. Python and the
+full application are not required. See [Campbell Sci Suite V2](https://github.com/EddySoc/Campbell-Sci/releases/tag/V2)
+for the full version.
 
-Bij de eerste start worden de tijdens de build aanwezige bestanden uit
-`src\Configs` (zonder `.bak`-bestanden) naar een `Configs`-map naast de exe
-gekopieerd. Alleen `ChtDefs`, `Helpdefs`, `ImportProfiles`, `Langdefs` en
-`Menudefs` worden meegenomen.
+On first start, files present in `src\Configs` at build time (excluding `.bak`
+files) are copied to a `Configs` folder next to the executable. Only `ChtDefs`,
+`Helpdefs`, `ImportProfiles`, `Langdefs` and `Menudefs` are included.
 
-Bewaar de `Configs`-map bij updates; bestaande definities en importprofielen
-worden niet overschreven. Help- en taalbestanden worden wel bijgewerkt.
-De Help-knop gebruikt de eigen viewerhulp, ook als in de configuratiemap
-nog helpbestanden van de volledige app staan.
-Oude, niet meer gebruikte configuratiemappen worden bij een update niet
-verwijderd. Chartdefinities en importprofielen kunnen ook vanuit de volledige
-app worden gekopieerd. De viewer heeft eigen gebruikersinstellingen in
+Keep the `Configs` folder when updating; existing definitions and import
+profiles are not overwritten. Help and language files are updated. The Help
+button uses the viewer's own help, even if the configuration folder still
+contains help files from the full application.
+Old, unused configuration folders are not removed during an update. Chart
+definitions and import profiles can also be copied from the full application.
+The viewer has its own user settings in
 `%USERPROFILE%\.campbell_sci_viewer_only`.
 
-## Bouwen vanuit broncode
+## Build from source
 
-Voer vanuit de projectmap met de bestaande Python- en PyInstaller-afhankelijkheden uit:
+From the project directory, with the Python and PyInstaller dependencies
+installed, run:
 
 ```powershell
 python -m PyInstaller --noconfirm --distpath vieweronly\dist --workpath vieweronly\build vieweronly\ViewerOnly.spec
 ```
 
-Controleer de configuratie voordat de exe wordt verspreid.
+Check the configuration before distributing the executable.
 
-Voor ontwikkeling kan `python vieweronly\run_viewer.py` vanuit de projectmap worden
-gestart. Deze broncodeversie gebruikt de configuratie in `src\Configs`; alleen
-de gebouwde exe heeft een eigen `Configs`-map.
+For development, run `python vieweronly\run_viewer.py` from the project
+directory. This source version uses the configuration in `src\Configs`; only
+the built executable has its own `Configs` folder.

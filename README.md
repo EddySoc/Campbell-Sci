@@ -18,7 +18,7 @@ updating.
 
 For the smaller application without formulas, pivot tables or modelling,
 download [Campbell Sci Viewer Only V1](https://github.com/EddySoc/Campbell-Sci/releases/tag/V1.0).
-See the [Viewer Only guide](https://github.com/EddySoc/Campbell-Sci/blob/V1.0/vieweronly/README.md)
+See the [Viewer Only guide](https://github.com/EddySoc/Campbell-Sci/blob/main/vieweronly/README.md)
 for its features and configuration.
 
 ## System requirements
