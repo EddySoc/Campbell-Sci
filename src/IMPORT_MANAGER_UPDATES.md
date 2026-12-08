@@ -1,47 +1,47 @@
 # Import Manager UI Enhancement: Column Dropdown Feature
 
-## Overzicht
+## Overview
 
-De Import Manager UI is vernieuwd met een **kolom-dropdown** functie, waarmee gebruikers:
-1. Een databestand kunnen laden om kolommen te preview
-2. Uit een dropdown van beschikbare kolommen kunnen kiezen
-3. Source- en target-kolommen kunnen toewijzen zonder handmatig te typen
+The Import Manager UI was updated with a **column dropdown** feature that lets users:
+1. Load a data file to preview columns
+2. Choose from a dropdown of available columns
+3. Assign source and target columns without typing them manually
 
-## Wijzigingen
+## Changes
 
-### 1. **import_manager_editor.py** - Kolom Preview & Dropdown
+### 1. **import_manager_editor.py** - Column Preview & Dropdown
 
-**Nieuwe methoden:**
+**New methods:**
 
 #### `_load_file_columns()`
-- Opent een bestandskeuzer (`filedialog.askopenfilename`)
-- Ondersteunt LI-8100 (.81x), CSV, DAT, TXT bestanden
-- Extraheert kolomnamen uit het bestand
-- Toont bestandsnaam en kolomcount in UI-info
+- Opens a file picker (`filedialog.askopenfilename`)
+- Supports LI-8100 (.81x), CSV, DAT and TXT files
+- Extracts column names from the file
+- Shows the filename and column count in the UI
 
 #### `_extract_columns_from_file(file_path, lines)`
-- Parseert bestand op basis van hutig profiel
-- **LI-8100 format**: Zoekt naar header "Type\tEtime\tDate" (tab-separated)
-- **Generieke CSV**: Gebruikt pandas.read_csv met profiel-instellingen
-- Retourneert lijst van kolomnamen
+- Parses the file using the current profile
+- **LI-8100 format**: Looks for the header "Type\tEtime\tDate" (tab-separated)
+- **Generic CSV**: Uses pandas.read_csv with profile settings
+- Returns a list of column names
 
-#### `_add_column_mapping()` (herzien)
-- Vervangt `simpledialog.askstring()` met custom Tkinter Toplevel dialog
-- **Bronkolom**: 
-  - Dropdown (ttk.Combobox) als kolommen geladen zijn
-  - Invoerveld als fallback (geen bestand geladen)
-  - Waarden uit `self.loaded_file_columns`
-- **Doelkolom**: Tekstveld (optioneel, default = bronkolom)
-- **Datatype**: Dropdown met opties: string, float, datetime, skip
+#### `_add_column_mapping()` (revised)
+- Replaces `simpledialog.askstring()` with a custom Tkinter Toplevel dialog
+- **Source column**:
+  - Dropdown (ttk.Combobox) if columns are loaded
+  - Fallback input field if no file is loaded
+  - Values from `self.loaded_file_columns`
+- **Target column**: Text field (optional, defaults to source column)
+- **Data type**: Dropdown with options: string, float, datetime, skip
 
 #### UI Enhancements:
 - "Load File..." button in Columns tab
-- Informatielabel toont "Loaded: filename.81x (8 columns)"
-- `self.loaded_file_columns` cache voor dropdown-waarden
+- Information label shows "Loaded: filename.81x (8 columns)"
+- `self.loaded_file_columns` cache for dropdown values
 
-### 2. **Langdef-bestanden** - i18n Support
+### 2. **Language definition files** - i18n Support
 
-**nl.langdef (Nederlandse labels):**
+**nl.langdef (Dutch labels):**
 ```
 import_manager.load_file=Bestand laden...
 import_manager.choose_file=Kies een bestand om kolommen uit in te laden
@@ -65,61 +65,61 @@ filetype.all=All files
 
 ### 3. **Bug Fixes**
 
-- `_on_profile_selected()`: Vervangen `load_profile()` → `get_profile()` (match API)
-- `_refresh_profile_list()`: Aangepast om tuple unpacking af te handelen (list_profiles() retourneert `list[tuple[str, ImportProfile]]`)
+- `_on_profile_selected()`: Replaced `load_profile()` → `get_profile()` to match the API
+- `_refresh_profile_list()`: Updated to handle tuple unpacking (list_profiles() returns `list[tuple[str, ImportProfile]]`)
 
 ## Workflow
 
-### Gebruiker-scenario: LI-8100 profiel configureren
+### User scenario: Configure an LI-8100 profile
 
-1. **Profiel openen**
-   - User klikt op "Import Manager" in toolbar
-   - Selecteert "licor_81x" profiel uit lijst
+1. **Open profile**
+   - User clicks "Import Manager" in the toolbar
+   - Selects the "licor_81x" profile from the list
 
-2. **Bestand laden**
-   - Klikt "Load File..." in Columns tab
-   - Selecteert een .81x databestand
-   - Editor extraheert kolomen: "Type", "Etime", "Date", "CO2(ppm)", etc.
-   - UI toont: "Loaded: measurement.81x (8 columns)"
+2. **Load file**
+   - Clicks "Load File..." in the Columns tab
+   - Selects an .81x data file
+   - Editor extracts columns: "Type", "Etime", "Date", "CO2(ppm)", etc.
+   - UI shows: "Loaded: measurement.81x (8 columns)"
 
-3. **Kolommapping toevoegen**
-   - Klikt "Add Mapping"
-   - Dialog opent met:
-     - **Source column**: Dropdown met geladen kolomen (pre-filled)
-     - **Target column**: Tekstveld (optioneel)
+3. **Add column mapping**
+   - Clicks "Add Mapping"
+   - Dialog opens with:
+     - **Source column**: Dropdown with loaded columns (pre-filled)
+     - **Target column**: Text field (optional)
      - **Data Type**: Dropdown (string/float/datetime/skip)
-   - User selecteert "CO2(ppm)" uit dropdown
-   - User voert target in: "CO2_ppm"
-   - User selecteert datatype: "float"
-   - Klikt OK → Mapping opgeslagen
+   - User selects "CO2(ppm)" from the dropdown
+   - User enters target: "CO2_ppm"
+   - User selects data type: "float"
+   - Clicks OK → Mapping saved
 
-4. **Profile opslaan**
-   - Wijzigingen automatisch opgeslagen naar JSON
-   - Profiel gereed voor import
+4. **Save profile**
+   - Changes saved automatically to JSON
+   - Profile ready for import
 
-## Technische Details
+## Technical Details
 
-### Kolom-extractie logica
+### Column extraction logic
 
-**LI-8100 formaat (tab-separated)**
+**LI-8100 format (tab-separated)**
 ```
 "file": "measurement.81x"
 Type	Etime	Date	Time	CO2(ppm)	H2O(mmol)	Area(cm2)	Flux(μmol)
 Measurement	1	2024-01-01	12:00	400	15.5	50	5.2
 ```
-→ Zoekt naar header-rij die begint met "Type" en bevat "Etime" en "Date"
-→ Split op delimiter ('\t')
-→ Retourneert kolom-array
+→ Finds the header row starting with "Type" and containing "Etime" and "Date"
+→ Splits on the delimiter ('\t')
+→ Returns an array of columns
 
-**CSV/Generiek formaat**
-→ Gebrukt pandas.read_csv met profiel-instellingen:
-- `sep` = profiel.delimiter
-- `skiprows` = profiel.skip_rows
-- `header` = profiel.header_row
+**CSV/Generic format**
+→ Uses pandas.read_csv with profile settings:
+- `sep` = profile.delimiter
+- `skiprows` = profile.skip_rows
+- `header` = profile.header_row
 
-### Data-persistentie
+### Data persistence
 
-Profile worden opgeslagen als JSON in `Configs/ImportProfiles/`:
+Profiles are stored as JSON in `Configs/ImportProfiles/`:
 ```json
 {
   "name": "LI-8100 (Licor)",
@@ -142,22 +142,22 @@ Profile worden opgeslagen als JSON in `Configs/ImportProfiles/`:
 
 ## Testing
 
-Alle componenten getest:
-- [x] Kolom-extractie uit LI-8100 bestand
-- [x] Kolom-extractie uit CSV bestand (generiek)
-- [x] Profile-beheer (create, save, reload)
-- [x] Column mapping opslag en persistentie
+All components tested:
+- [x] Column extraction from LI-8100 file
+- [x] Column extraction from CSV file (generic)
+- [x] Profile management (create, save, reload)
+- [x] Column mapping storage and persistence
 - [x] i18n labels (NL + EN)
-- [x] Import-pad (geen breaking changes)
+- [x] Import path (no breaking changes)
 
 ## Backward Compatibility
 
-- Bestaande profielen (campbell_toa5, licor_81x) ongewijzigd
-- API volledig backward compatible
-- Gebruikers kunnen nog steeds handmatig kolomnamen typen (als no file loaded)
+- Existing profiles (campbell_toa5, licor_81x) unchanged
+- API fully backward compatible
+- Users can still type column names manually (if no file is loaded)
 
-## Volgende stappen (optioneel)
+## Next steps (optional)
 
-- File browser in Settings tab (voor preview van bestandsindeling)
-- Validatie: Controleren of source kolomen echt bestaan in profiel
-- Advanced: Kolom-transformaties (bijv. rename, unit conversion)
+- File browser in Settings tab (to preview file layout)
+- Validation: Check whether source columns actually exist in the profile
+- Advanced: Column transformations (e.g. rename, unit conversion)

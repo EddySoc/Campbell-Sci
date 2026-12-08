@@ -1,64 +1,64 @@
 # Import Manager Column Dropdown Feature - Implementation Summary
 
-## Wat is er toegevoegd?
+## What was added?
 
-De Import Manager UI bevat nu een **kolom-dropdown** functie waarmee gebruikers:
-- Een databestand kunnen selecteren om beschikbare kolommen in te zien
-- Uit een dropdown kunnen kiezen (in plaats van handmatig typen)
-- Kolommapping intuïtiever kunnen configureren
+The Import Manager UI now includes a **column dropdown** that lets users:
+- Select a data file to see its available columns
+- Choose from a dropdown instead of typing manually
+- Configure column mappings more intuitively
 
-## Hoe werkt het?
+## How does it work?
 
 ### UI-Flow
 
 ```
 Import Manager Window
-├─ Linkerkant: Profielenlijst
-│  └─ Selecteer "licor_81x" profiel
+├─ Left: Profile list
+│  └─ Select the "licor_81x" profile
 │
-└─ Rechterkant: Profiel-editor
+└─ Right: Profile editor
    └─ Columns tab
-      ├─ [Load File...] button  ← NIEUW!
-      ├─ File info: "Loaded: measurement.81x (8 columns)"  ← NIEUW!
+      ├─ [Load File...] button  ← NEW!
+      ├─ File info: "Loaded: measurement.81x (8 columns)"  ← NEW!
       ├─ [Add Mapping] button
       │  └─ Dialog:
-      │     ├─ Source column: [Dropdown ▼] ← NIEUW!
+      │     ├─ Source column: [Dropdown ▼] ← NEW!
       │     │  ├─ Type
       │     │  ├─ Date
       │     │  ├─ CO2(ppm)
       │     │  └─ ...
-      │     ├─ Target column: [Tekstveld]
+      │     ├─ Target column: [Text field]
       │     ├─ Data Type: [Dropdown ▼]
       │     └─ [OK] [Cancel]
-      └─ Treeview: Bestaande mappings
+      └─ Treeview: Existing mappings
 ```
 
 ### User Experience
 
-**Voordien (manueel typen):**
-1. User: Klik "Add Mapping"
-2. Dialog: "Voer bronkolomnaam in"
-3. User: "Wat was die kolom ook alweer?"
-4. User: Typt "CO2(ppm)" (error-gevoelig)
+**Before (manual entry):**
+1. User: Clicks "Add Mapping"
+2. Dialog: "Enter source column name"
+3. User: "What was that column called?"
+4. User: Types "CO2(ppm)" (error-prone)
 
-**Nu (met dropdown):**
-1. User: Klik "Load File..." → selecteer .81x bestand
-2. UI: Toont "Loaded: measurement.81x (8 columns)"
-3. User: Klik "Add Mapping"
-4. Dialog: Dropdown met alle beschikbare kolommen
-5. User: Selecteert "CO2(ppm)" uit lijst (geen type-errors!)
+**After (with dropdown):**
+1. User: Clicks "Load File..." → selects an .81x file
+2. UI: Shows "Loaded: measurement.81x (8 columns)"
+3. User: Clicks "Add Mapping"
+4. Dialog: Dropdown with all available columns
+5. User: Selects "CO2(ppm)" from the list (no typing errors!)
 
-## Implementatie Details
+## Implementation Details
 
-### Bestanden gewijzigd
+### Files changed
 
-| Bestand | Wijzigingen |
+| File | Changes |
 |---------|-----------|
-| `import_manager_editor.py` | +165 lijnen: `_load_file_columns()`, `_extract_columns_from_file()`, herziene `_add_column_mapping()` |
-| `Configs/Langdefs/nl.langdef` | +7 labels voor neue UI-elementen |
+| `import_manager_editor.py` | +165 lines: `_load_file_columns()`, `_extract_columns_from_file()`, revised `_add_column_mapping()` |
+| `Configs/Langdefs/nl.langdef` | +7 labels for new UI elements |
 | `Configs/Langdefs/en.langdef` | +7 labels (English) |
 
-### Kersfuncties
+### Key features
 
 #### 1. File Browser Integration
 ```python
@@ -76,12 +76,12 @@ def _load_file_columns(self):
 #### 2. Column Extraction
 ```python
 def _extract_columns_from_file(self, file_path, lines):
-    # LI-8100: Zoek header "Type\tEtime\tDate"
+    # LI-8100: Find the header "Type\tEtime\tDate"
     for line in lines:
         if line.startswith("Type") and "Etime" in line:
             return line.split(self.current_profile.delimiter)
     
-    # CSV: Gebruik pandas
+    # CSV: Use pandas
     df = pd.read_csv(file_path, sep=delimiter, header=header_row)
     return list(df.columns)
 ```
@@ -101,33 +101,33 @@ else:
 
 ## Features
 
-✅ **Kolom-preview**: Laad bestand → zie alle beschikbare kolommen
-✅ **Dropdown-selectie**: Selecteer uit lijst (geen type-fouten)
+✅ **Column preview**: Load a file → see all available columns
+✅ **Dropdown selection**: Select from a list (no typing errors)
 ✅ **Multi-format support**: LI-8100 (.81x), CSV, DAT, TXT
-✅ **Fallback invoer**: Handmatig typen als geen bestand geladen
-✅ **i18n support**: Nederlands + Engels
-✅ **Profile persistence**: Mappings opgeslagen naar JSON
-✅ **Backward compatible**: Bestaande code/profiles ongewijzigd
+✅ **Fallback input**: Type manually if no file is loaded
+✅ **i18n support**: Dutch + English
+✅ **Profile persistence**: Mappings saved to JSON
+✅ **Backward compatible**: Existing code and profiles unchanged
 
 ## Testing
 
 ```bash
-# Alles getest en gevalideerd:
+# Everything tested and validated:
 ✓ Python syntax OK (pylance)
-✓ Kolom-extractie LI-8100 formaat ✓
-✓ Kolom-extractie CSV formaat ✓
+✓ Column extraction from LI-8100 format ✓
+✓ Column extraction from CSV format ✓
 ✓ Profile load/save/reload ✓
 ✓ Column mapping persistence ✓
 ✓ i18n labels (NL+EN) ✓
-✓ Import chain (geen breaks) ✓
+✓ Import chain (no breaks) ✓
 ```
 
-## Volgende Stappen (optioneel)
+## Next Steps (optional)
 
-- [ ] File preview tabel in Settings tab
-- [ ] Kolom-validatie (controleren of source echt bestaat)
+- [ ] File preview table in Settings tab
+- [ ] Column validation (check whether source exists)
 - [ ] Bulk-mapping import/export
-- [ ] Kolom-transformatie templates (bijv. rename, unit conversion)
+- [ ] Column transformation templates (e.g. rename, unit conversion)
 
 ---
 

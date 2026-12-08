@@ -1,25 +1,26 @@
 # Import Manager UI: Column Selection with Listbox (Updated)
 
-## Wat is er gewijzigd?
+## What changed?
 
-De **Column Mapping Dialog** is volledig herzien om te werken met een **Listbox-selector** in plaats van een Combobox/Entry-veld, precies zoals in de Chart Editor en Formula Editor.
+The **Column Mapping Dialog** was redesigned to use a **Listbox selector**
+instead of a Combobox/Entry field, like the Chart Editor and Formula Editor.
 
 ## User Workflow
 
-### Voordien (Entry-veld):
-1. User: Klikt "Add Mapping"
-2. Dialog: Textfield voor "Source column name"
-3. User: Typt kolom-naam handmatig (error-gevoelig)
+### Before (Entry field):
+1. User: Clicks "Add Mapping"
+2. Dialog: Text field for "Source column name"
+3. User: Types the column name manually (error-prone)
 
-### Nu (Listbox met dubbelklik):
-1. User: Klikt "Add Mapping"
-2. Dialog: **Linkerkant:** Listbox met alle beschikbare kolommen
-3. User: **Dubbelklikt** op kolom (bijv. "CO2(ppm)")
+### After (Listbox with double-click):
+1. User: Clicks "Add Mapping"
+2. Dialog: **Left side:** Listbox with all available columns
+3. User: **Double-clicks** a column (e.g. "CO2(ppm)")
 4. Dialog: 
-   - Source Column: Automatisch ingevuld met geselecteerde kolom
-   - Target Column: Automatisch ingesteld op dezelfde waarde (aanpasbaar)
+   - Source Column: Automatically filled with the selected column
+   - Target Column: Automatically set to the same value (editable)
    - Data Type: Dropdown (string/float/datetime/skip)
-5. User: Klikt "Add" → Mapping opgeslagen
+5. User: Clicks "Add" → Mapping saved
 
 ## Implementation Details
 
@@ -38,7 +39,7 @@ De **Column Mapping Dialog** is volledig herzien om te werken met een **Listbox-
 │ │ Date                 │   │ │ Target Column:       │ │
 │ │ Time                 │   │ │ ┌──────────────────┐ │ │
 │ │ CO2(ppm) ◄────┐      │   │ │ │ [Editable input] │ │ │
-│ │ H2O(mmol)     │ DUBBELKLIK  │ │                  │ │ │
+│ │ H2O(mmol)     │ DOUBLE-CLICK │ │                  │ │ │
 │ │ Area(cm2)     │      │   │ │ └──────────────────┘ │ │
 │ │               │      │   │ │                      │ │
 │ └──────────────────────┘   │ │ Data Type:           │ │
@@ -55,41 +56,41 @@ De **Column Mapping Dialog** is volledig herzien om te werken met een **Listbox-
 
 ### Code Changes in `_add_column_mapping()`:
 
-1. **Validatie**: 
-   - Controleert of `self.loaded_file_columns` niet leeg is
-   - Waarschuwing als geen bestand geladen
+1. **Validation**:
+   - Checks that `self.loaded_file_columns` is not empty
+   - Warns if no file is loaded
 
-2. **Linkerkant (Listbox)**:
-   - Toont alle beschikbare kolommen
-   - `bind("<Double-1>")` → Dubbelklik vult Source Column in
-   - `bind("<<ListboxSelect>>")` → Single-click ook vullen in
+2. **Left side (Listbox)**:
+   - Shows all available columns
+   - `bind("<Double-1>")` → Double-click fills Source Column
+   - `bind("<<ListboxSelect>>")` → Single-click also fills it in
 
-3. **Rechterkant (Config)**:
+3. **Right side (Config)**:
    - **Source Column**: Read-only display (via `state="readonly"`)
    - **Target Column**: Editable text field (default = source)
    - **Data Type**: Dropdown (string/float/datetime/skip)
 
 4. **Button Actions**:
-   - **Add**: Voegt mapping toe, slaat profiel op, sluit dialog
-   - **Cancel**: Sluit dialog zonder wijzigingen
+   - **Add**: Adds the mapping, saves the profile, closes the dialog
+   - **Cancel**: Closes the dialog without changes
 
 5. **Duplicate Prevention**:
-   - Controleert of mapping al bestaat
-   - Vraagt user of deze vervangen moet worden
+   - Checks whether the mapping already exists
+   - Asks the user whether to replace it
 
 ### Key Features:
 
-✅ **Listbox-selector** - Precies zoals Formula Editor/Chart Editor
-✅ **Dubbelklik toevoegen** - Snelle selectie
-✅ **Target column aanpasbaar** - Rename kolommen
-✅ **Data type selector** - Dropdown voor conversie
-✅ **Auto-save** - Mapping onmiddellijk opgeslagen
-✅ **Duplicate handling** - Preventie van dubbele mappings
-✅ **i18n support** - Nederlands + Engels
+✅ **Listbox selector** - Like Formula Editor/Chart Editor
+✅ **Double-click to add** - Quick selection
+✅ **Editable target column** - Rename columns
+✅ **Data type selector** - Dropdown for conversion
+✅ **Auto-save** - Mapping saved immediately
+✅ **Duplicate handling** - Prevents duplicate mappings
+✅ **i18n support** - Dutch + English
 
 ## i18n Updates
 
-**Nieuwe labels toegevoegd:**
+**New labels added:**
 
 ```
 nl.langdef:

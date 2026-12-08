@@ -1,34 +1,35 @@
 # Import Manager - Column Selection Update Summary
 
-## Wat is gewijzigd?
+## What changed?
 
-De **Column Mapping Dialog** is volledig herzien om een **Listbox met dubbelklik** te gebruiken, precies zoals de Formula Editor, Chart Editor en Pivot Editor.
+The **Column Mapping Dialog** was redesigned to use a **Listbox with
+double-click selection**, like the Formula Editor, Chart Editor and Pivot Editor.
 
-## Voordat (❌ Voordien)
+## Before
 
-User moet kolom-naam **handmatig typen**:
-- Fout-gevoelig (spellingsfouten)
-- Geen preview van beschikbare kolommen
-- `simpledialog.askstring()` - niet gebruiksvriendelijk
+Users had to **type column names manually**:
+- Prone to spelling errors
+- No preview of available columns
+- `simpledialog.askstring()` was not user-friendly
 
-## Nu (✅ Verbeterd)
+## After
 
-User **dubbelklikt op kolom in Listbox**:
-- Geen handmatig typen nodig
-- Alle beschikbare kolommen zichtbaar
-- Source auto-ingevuld, target aanpasbaar
-- Precies zoals andere editors
+Users **double-click a column in the Listbox**:
+- No manual typing required
+- All available columns are visible
+- Source is filled automatically; target is editable
+- Consistent with other editors
 
 ## User Experience
 
 ```
-VOOR:                           NU:
+BEFORE:                         AFTER:
 1. Add Mapping                  1. Load File → Select .81x
-2. Dialoog: "Type source"       2. Add Mapping
-3. User typt: "CO2(ppm)"        3. Dialog opens (Listbox visible)
-   (error-gevoelig!)            4. User dubbelklikt "CO2(ppm)"
-4. Dialoog: "Type target"       5. Source auto-filled, can edit target
-5. User typt: "CO2_ppm"         6. Click Add
+2. Dialog: "Type source"        2. Add Mapping
+3. User types: "CO2(ppm)"       3. Dialog opens (Listbox visible)
+   (error-prone!)               4. User double-clicks "CO2(ppm)"
+4. Dialog: "Type target"        5. Source auto-filled, can edit target
+5. User types: "CO2_ppm"        6. Click Add
 6. Done                         7. Done (repeat for more)
 ```
 
