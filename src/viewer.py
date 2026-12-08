@@ -73,9 +73,17 @@ HELPDEF_PATH = HELPDEF_DIR / "Campbell_Sci.helpdef"
 HELP_IMAGE_PATH = HELPDEF_DIR / "Meettoren.jpg"
 
 
-def helpdef_path() -> Path:
-    localized = HELPDEF_DIR / f"Campbell_Sci.{current_language()}.helpdef"
-    return localized if localized.is_file() else HELPDEF_PATH
+def helpdef_path(*, viewer_only: bool = False) -> Path:
+    directory = HELPDEF_DIR
+    if viewer_only:
+        if not getattr(sys, "frozen", False):
+            directory = Path(__file__).resolve().parent.parent / "vieweronly" / "Helpdefs"
+        localized = directory / f"ViewerOnly.{current_language()}.helpdef"
+        return localized if localized.is_file() else directory / "ViewerOnly.helpdef"
+    localized = directory / f"Campbell_Sci.{current_language()}.helpdef"
+    return localized if localized.is_file() else (
+        HELPDEF_PATH if directory == HELPDEF_DIR else directory / "Campbell_Sci.helpdef"
+    )
 
 
 def application_icon_path() -> Path:
@@ -831,8 +839,10 @@ class CampbellViewer:
     def __init__(
         self, root: tk.Tk, data: pd.DataFrame, source: Path, logger: str,
         sensor_frames: dict[str, pd.DataFrame] | None = None,
+        *, viewer_only: bool = False,
     ):
         self.root = root
+        self.viewer_only = viewer_only
         self._tool_windows: dict[str, tk.Toplevel] = {}
         self.data = data
         self.sensor_frames = sensor_frames or {}
@@ -926,7 +936,8 @@ class CampbellViewer:
         self._build_shell()
         self._restore_definition_choice()
         self._populate_tabs()
-        self.root.after(500, self._notify_station_fallbacks)
+        if not self.viewer_only:
+            self.root.after(500, self._notify_station_fallbacks)
         self._apply_window_icon()
         self.root.after(100, self._activate_window)
         self._last_selected_tab = self.notebook.select()
@@ -1011,13 +1022,15 @@ class CampbellViewer:
         toolbar = ttk.Frame(self.root, style="Toolbar.TFrame", padding=(14, 10))
         toolbar.pack(fill="x")
         ttk.Button(toolbar, text=t("toolbar.open_data"), command=self._choose_another_file).pack(side="left")
-        ttk.Button(toolbar, text=t("definition_set.manage"), command=self._manage_definition_sets).pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text=t("toolbar.manage_columns"), command=self._manage_columns).pack(side="left", padx=(8, 0))
+        if not self.viewer_only:
+            ttk.Button(toolbar, text=t("definition_set.manage"), command=self._manage_definition_sets).pack(side="left", padx=(8, 0))
+            ttk.Button(toolbar, text=t("toolbar.manage_columns"), command=self._manage_columns).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text=t("toolbar.import_profiles", default="Import Profiles"), command=self._open_import_manager).pack(side="left", padx=(8, 0))
         ttk.Button(toolbar, text=t("toolbar.chart_editor"), command=self._open_chart_editor).pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text=t("toolbar.formula_editor"), command=self._open_formula_editor).pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text=t("toolbar.pivots"), command=self._open_pivot_editor).pack(side="left", padx=(8, 0))
-        ttk.Button(toolbar, text=t("toolbar.modelling"), command=self._open_modelling).pack(side="left", padx=(8, 0))
+        if not self.viewer_only:
+            ttk.Button(toolbar, text=t("toolbar.formula_editor"), command=self._open_formula_editor).pack(side="left", padx=(8, 0))
+            ttk.Button(toolbar, text=t("toolbar.pivots"), command=self._open_pivot_editor).pack(side="left", padx=(8, 0))
+            ttk.Button(toolbar, text=t("toolbar.modelling"), command=self._open_modelling).pack(side="left", padx=(8, 0))
         self.auto_scale_y = tk.BooleanVar(value=get_auto_scale_y())
         ttk.Checkbutton(
             toolbar, text=t("toolbar.auto_scale_y"), variable=self.auto_scale_y,
@@ -1141,10 +1154,19 @@ class CampbellViewer:
     def _populate_tabs(self) -> None:
         self._clear_tabs()
         self._add_data_tab()
-        self._compute_calc()
-        self._add_data2_tab()
-        self._compute_pivots()
-        self._add_pivot_tab()
+        if self.viewer_only:
+            self.chart_data = self.data.copy()
+            self.calc_columns = []
+            self.formula_errors = []
+            self.pivot_frames = {}
+            self.pivot_columns = {}
+            self.pivot_source_columns = {}
+        else:
+            self._compute_calc()
+            self._add_data2_tab()
+            self._compute_pivots()
+            self._add_pivot_tab()
+        chart_index = 1 if self.viewer_only else 3
         if self.no_definition_set:
             if self.sensor_frames:
                 specs = self._sensor_default_charts()
@@ -1201,7 +1223,7 @@ class CampbellViewer:
                     columns = columns[1:]
                 column_names = ", ".join(str(column) for column in columns)
                 failed_charts.append((name, column_names, str(exc)))
-        if self.sensor_frames and self.source.suffix.lower() == ".81x" and failed_charts and len(self.notebook.tabs()) == 3:
+        if self.sensor_frames and self.source.suffix.lower() == ".81x" and failed_charts and len(self.notebook.tabs()) == chart_index:
             defaults = self._without_removed_columns(self._sensor_default_charts())
             if defaults:
                 spec = defaults[0]
@@ -1209,8 +1231,8 @@ class CampbellViewer:
                 self.notebook.add(page, text=spec["name"], image=self._make_tab_image(spec["name"]), compound="center")
                 self._draw_chart(page, spec, headers, self.chart_data)
         self._refresh_tab_strip()
-        if len(self.notebook.tabs()) > 3:
-            self.notebook.select(self.notebook.tabs()[3])
+        if len(self.notebook.tabs()) > chart_index:
+            self.notebook.select(self.notebook.tabs()[chart_index])
         if failed_charts:
             grouped_failures: dict[str, list[str]] = {}
             for name, columns, error in failed_charts:
@@ -1374,7 +1396,8 @@ class CampbellViewer:
         self.pivot_choice = ttk.Combobox(controls, values=[t("pivot.period." + p) for p in self.pivot_periods], state="readonly", width=15)
         self.pivot_choice.pack(side="left", padx=8)
         self.pivot_choice.bind("<<ComboboxSelected>>", self._change_pivot_period)
-        ttk.Button(controls, text=t("pivot.formulas"), command=self._open_pivot_formulas).pack(side="left", padx=8)
+        if not self.viewer_only:
+            ttk.Button(controls, text=t("pivot.formulas"), command=self._open_pivot_formulas).pack(side="left", padx=8)
         self.pivot_table = ttk.Treeview(page, show="headings", selectmode="none")
         ybar = ttk.Scrollbar(page, orient="vertical", command=self.pivot_table.yview)
         xbar = ttk.Scrollbar(page, orient="horizontal", command=self.pivot_table.xview)
@@ -3445,12 +3468,13 @@ class CampbellViewer:
     def _apply_definition_set(self, path: Path) -> bool:
         try:
             load_chart_config_file(path)
-            load_formulas_file(FORMULA_DIR / f"{path.stem.upper()}.calcdef")
-            load_pivots(PIVOT_DIR / f"{path.stem.upper()}.pivotdef")
-            for period in PERIODS:
-                load_formulas_file(PIVOT_FORMULA_DIR / period / f"{path.stem.upper()}.calcdef")
-            load_funcdefs(FUNCTION_DIR)
-            load_catalog(FUNCTION_DIR / path.stem.upper() / CATALOG_NAME)
+            if not self.viewer_only:
+                load_formulas_file(FORMULA_DIR / f"{path.stem.upper()}.calcdef")
+                load_pivots(PIVOT_DIR / f"{path.stem.upper()}.pivotdef")
+                for period in PERIODS:
+                    load_formulas_file(PIVOT_FORMULA_DIR / period / f"{path.stem.upper()}.calcdef")
+                load_funcdefs(FUNCTION_DIR)
+                load_catalog(FUNCTION_DIR / path.stem.upper() / CATALOG_NAME)
         except (OSError, ValueError) as exc:
             messagebox.showerror(t("definition_set.load"), t("definition_set.load_failed", error=exc), parent=self.root)
             return False
@@ -3489,6 +3513,15 @@ class CampbellViewer:
                 and active.stem.casefold() == path.stem.casefold()):
             raise ValueError(t("definition_set.same_name", name=path.stem))
         parse_chart_config(content, path)
+        if self.viewer_only:
+            if path.exists() and (active is None or active.resolve() != path.resolve()):
+                if not messagebox.askyesno(
+                    t("definition_set.overwrite_title"),
+                    t("definition_set.overwrite", name=path.stem), parent=self.root,
+                ):
+                    return False
+            write_snapshot({path: content.encode("utf-8")})
+            return True
         if not self.no_definition_set:
             self._load_definition_formulas(FORMULA_DIR)
             load_pivots(self._definition_pivot_path())
@@ -3672,13 +3705,16 @@ class CampbellViewer:
         old_tabs = self.notebook.tabs()
         selected = self.notebook.select()
         tab_index = old_tabs.index(selected) if selected in old_tabs else 0
-        choice = self.pivot_choice.current()
-        period = self.pivot_periods[choice] if choice >= 0 else None
+        period = None
+        if not self.viewer_only:
+            choice = self.pivot_choice.current()
+            period = self.pivot_periods[choice] if choice >= 0 else None
         self._populate_tabs()
-        self.root.after(200, self._notify_station_fallbacks)
-        if period in self.pivot_periods:
-            self.pivot_choice.current(self.pivot_periods.index(period))
-            self._change_pivot_period()
+        if not self.viewer_only:
+            self.root.after(200, self._notify_station_fallbacks)
+            if period in self.pivot_periods:
+                self.pivot_choice.current(self.pivot_periods.index(period))
+                self._change_pivot_period()
         tabs = self.notebook.tabs()
         self.notebook.select(tabs[min(tab_index, len(tabs) - 1)])
         self._last_selected_tab = self.notebook.select()
@@ -3687,7 +3723,7 @@ class CampbellViewer:
         if focus_registered_window(self._tool_windows, "help"):
             return
         try:
-            help_file = helpdef_path()
+            help_file = helpdef_path(viewer_only=self.viewer_only)
             help_text = help_file.read_text(encoding="utf-8").strip()
             if not help_text:
                 raise ValueError(t("err.help_empty", path=help_file))
@@ -3925,7 +3961,8 @@ class CampbellViewer:
             self.file_label.configure(text=source.name)
             self.status.set(t("status.rows_logger", rows=f"{len(data):,}", logger=logger))
             self._populate_tabs()
-            self.root.after(200, self._notify_station_fallbacks)
+            if not self.viewer_only:
+                self.root.after(200, self._notify_station_fallbacks)
             self._last_selected_tab = self.notebook.select()
         except Exception as exc:
             messagebox.showerror("Campbell Sci", str(exc), parent=self.root)

@@ -1,0 +1,20 @@
+# Campbell Sci Viewer Only
+
+## Data openen
+Kies Open Data om een Campbell .dat-bestand, een gewone .csv/.txt of een ondersteund sequentieel .81x-bestand te openen. Het importprofiel wordt gekozen op basis van de bestandsextensie. Zonder passende grafiekdefinitie worden automatisch grafieken van de numerieke kolommen gemaakt.
+Voor de grafiekdefinitie zoekt de viewer eerst op bestandscode en locatie (bijvoorbeeld WX_BRA.chtdef), daarna op alleen de bestandscode (WX.chtdef).
+
+## Import Profiles
+Gebruik Import Profiles om instellingen zoals scheidingsteken, tijdkolom en extensies aan te passen. Voor sequentiële LI-8100 .81x-metingen kun je ook een sensor-ID uit de metagegevens kiezen. Gebruik Bestand laden voor een voorbeeld en open het databestand opnieuw om wijzigingen toe te passen. Ondersteuning voor sequentiële meetblokken is specifiek voor LI-8100 .81x; een willekeurig bestand met meerdere tabellen wordt niet automatisch zo ingelezen. Als het eerste bestand niet geopend kan worden, kun je vanuit de foutmelding de importprofielen aanpassen en opnieuw proberen.
+
+## Data bekijken en bewerken
+De Data-tab toont de meetwaarden. Kies bij een .81x-bestand boven de tabs alle sensoren of één sensor. Dubbelklik op een cel om een waarde te wijzigen; met Opslaan bewaar je de gewijzigde data, standaard onder een nieuwe naam. Een .81x-bestand wordt als gewone CSV geëxporteerd.
+Gebruik Kolom zoeken om een kolom te vinden. Met rechtsklikken op een kolomkop stel je voorwaardelijke kleuren in.
+
+## Grafieken
+De andere tabs tonen de grafieken. Gebruik het muiswiel in de grafiek om te zoomen en buiten de grafiek om door de tijd te schuiven. Rechtsklik op een grafiek voor meer acties, zoals Naar Data. Gebruik de pijlen of het muiswiel boven de tabstrook om door de tabs te bladeren.
+Met Chart Editor kun je grafieken openen, wijzigen en opslaan. Kies een grafiektype en voeg de gewenste datakolommen toe. Voor een lijngrafiek kun je een tweede Y-as en lijnkleuren instellen; voor een scattergrafiek kies je eerst Y en dan X, met eventueel een lineaire trendlijn. Opslaan past de grafieken direct toe; Opslaan als maakt een afzonderlijke definitie.
+Grafiekdefinities staan in Configs/ChtDefs. De viewer gebruikt alleen kolommen uit de ingelezen data: grafieken die berekende of pivotkolommen nodig hebben, worden met een melding overgeslagen.
+
+## Configuratie
+Naast de exe staat Configs met ChtDefs, Helpdefs, ImportProfiles, Langdefs en Menudefs. Bewaar deze map bij het bijwerken van de app. Je kunt chartdefinities en importprofielen uit de volledige app kopiëren.

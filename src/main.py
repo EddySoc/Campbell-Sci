@@ -58,11 +58,11 @@ def read_with_profile_setup(source: Path) -> tuple[pd.DataFrame, dict[str, pd.Da
                 root.destroy()
 
 
-def main() -> None:
+def main(*, viewer_only: bool = False) -> None:
     set_windows_app_user_model_id()
 
     try:
-        prepare_external_configs()
+        prepare_external_configs(viewer_only=viewer_only)
     except (OSError, ValueError) as exc:
         messagebox.showerror(
             "Campbell Sci",
@@ -98,7 +98,7 @@ def main() -> None:
             else:
                 data = data.replace(missing, float("nan"))
         root = tk.Tk()
-        CampbellViewer(root, data, source, logger, sensor_frames=sensor_frames)
+        CampbellViewer(root, data, source, logger, sensor_frames=sensor_frames, viewer_only=viewer_only)
         root.mainloop()
     except Exception as exc:
         error_root = tk.Tk()

@@ -1,5 +1,9 @@
 # Campbell Sci Viewer
 
+This folder documents an older, archived build. For the current releases, see
+[Campbell Sci Suite V2](https://github.com/EddySoc/Campbell-Sci/releases/tag/V2)
+and [Campbell Sci Viewer Only V1](https://github.com/EddySoc/Campbell-Sci/releases/tag/V1.0).
+
 A standalone Windows application for viewing and editing Campbell Scientific
 data files.
 
@@ -12,6 +16,21 @@ data files.
 The viewer creates a `Configs` folder next to the executable on first start.
 Bundled configuration files are copied there only when a file does not already
 exist, so your changes are preserved when you update the application.
+
+## System requirements
+
+The following are practical estimates, not officially tested minimums. Large
+data files or many charts may need more resources.
+
+| | Minimum (guideline) | Recommended |
+|---|---|---|
+| Operating system | 64-bit Windows 10 or 11 | 64-bit Windows 11 |
+| Processor | 64-bit, 2 cores | Modern 4-core processor |
+| Memory | 8 GB RAM | 16 GB RAM |
+| Storage | SSD strongly recommended | SSD |
+
+The standalone release does not require a separate Python installation.
+Running the viewer from source requires Python 3.11 or newer.
 
 ## Open and view data
 
@@ -28,6 +47,10 @@ numeric measurement column.
 Use the mouse wheel over a chart to zoom horizontally. Place the pointer over
 the left or right plot margin and use the wheel to scroll through the
 measurement period. Hover over a line to see its column, time, and value.
+
+![Measurement data table](../../screenshots/Datasheet.png)
+
+![Zoomed chart](../../screenshots/Graph%20Zoom%20pan.png)
 
 ## Edit measurements and charts
 

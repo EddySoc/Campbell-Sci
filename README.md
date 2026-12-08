@@ -1,21 +1,40 @@
-# Campbell Sci Viewer
+# Campbell Sci Suite
 
-A standalone Windows application for viewing and editing Campbell Scientific
-data files.
+A standalone Windows application for viewing, editing and analysing Campbell
+Scientific data files. The full suite is released as V2; the smaller
+**Campbell Sci Viewer Only** is released separately as V1.
 
 Screenshots below illustrate the features; some show an earlier interface.
 
 ## Download and start
 
-1. Download the [latest onefile release](https://github.com/EddySoc/Campbell-Sci/releases/latest/download/Campbel.Sci.Viewer.zip) and extract it.
-2. Open the extracted `CampBell Viewer` folder.
-3. Run `Campbel Sci Viewer.exe`.
+1. Download [Campbell Sci Suite V2](https://github.com/EddySoc/Campbell-Sci/releases/tag/V2) and extract the ZIP.
+2. Run `Campbel Sci Viewer.exe`.
 
-The ZIP includes an example `Configs` folder next to the single-file (onefile)
-executable. Keep it there and adapt its settings to your own data. Missing
-configuration files are restored from the executable on startup without
-overwriting existing files. When updating, preserve your customized `Configs`
-folder rather than replacing it with the examples.
+On first start the single-file executable creates a `Configs` folder next to
+it. Missing configuration files are restored from the executable without
+overwriting existing files. Preserve your customized `Configs` folder when
+updating.
+
+For the smaller application without formulas, pivot tables or modelling,
+download [Campbell Sci Viewer Only V1](https://github.com/EddySoc/Campbell-Sci/releases/tag/V1.0).
+See the [Viewer Only guide](https://github.com/EddySoc/Campbell-Sci/blob/V1.0/vieweronly/README.md)
+for its features and configuration.
+
+## System requirements
+
+The following are practical estimates, not officially tested minimums. Large
+data files or many charts may need more resources.
+
+| | Minimum (guideline) | Recommended |
+|---|---|---|
+| Operating system | 64-bit Windows 10 or 11 | 64-bit Windows 11 |
+| Processor | 64-bit, 2 cores | Modern 4-core processor |
+| Memory | 8 GB RAM | 16 GB RAM |
+| Storage | SSD strongly recommended | SSD |
+
+The standalone release does not require a separate Python installation.
+Running the viewer from source requires Python 3.11 or newer.
 
 ## Open and view data
 

@@ -1,0 +1,20 @@
+# Campbell Sci Viewer Only
+
+## Opening data
+Use Open Data to open a Campbell .dat file, an ordinary .csv/.txt file or a supported sequential .81x file. The import profile is selected by file extension. Without a matching chart definition, charts are created automatically from numeric columns.
+The viewer first looks for a chart definition matching the file code and location (for example WX_BRA.chtdef), then for the file code alone (WX.chtdef).
+
+## Import Profiles
+Use Import Profiles to adjust settings such as delimiter, timestamp column and extensions. For sequential LI-8100 .81x measurements you can also choose a sensor ID from the metadata. Use Load File to select an example and reopen the data file to apply changes. Sequential measurement blocks are supported specifically for LI-8100 .81x; arbitrary files with multiple tables are not automatically imported this way. If the first file cannot be opened, the error dialog lets you adjust import profiles and try again.
+
+## Viewing and editing data
+The Data tab shows measurements. For an .81x file, select all sensors or one sensor above the tabs. Double-click a cell to edit a value and use Save to store the changed data, by default under a new name. An .81x file is exported as ordinary CSV.
+Use Find column to locate a column. Right-click a column heading to set conditional colors.
+
+## Charts
+The other tabs show charts. Use the mouse wheel inside a chart to zoom and outside it to scroll through time. Right-click a chart for actions such as Go to Data. Use the arrows or the mouse wheel over the tab strip to scroll through tabs.
+Use Chart Editor to open, modify and save charts. Select a chart type and add the data columns to display. Line charts support a second Y axis and line colors; for a scatter chart select Y first and then X, optionally with a linear trendline. Save applies the charts immediately; Save as creates a separate definition.
+Chart definitions are stored in Configs/ChtDefs. The viewer uses only columns from the imported data: charts needing calculated or pivot columns are skipped with a warning.
+
+## Configuration
+The Configs folder next to the executable contains ChtDefs, Helpdefs, ImportProfiles, Langdefs and Menudefs. Keep this folder when updating the app. You can copy chart definitions and import profiles from the full app.

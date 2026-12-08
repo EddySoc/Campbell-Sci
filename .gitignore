@@ -4,6 +4,8 @@ __pycache__/
 .venv/
 .pytest_cache/
 .DS_Store
+vieweronly/build/
+vieweronly/dist/
 *.xlsx
 *.xlsm
 Datalogger Data/

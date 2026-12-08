@@ -16,6 +16,7 @@ _APP_DIR = (
     else Path(__file__).resolve().parent
 )
 CONFIGS_DIR = _APP_DIR / "Configs"
+VIEWER_ONLY_CONFIG_DIRS = ("ChtDefs", "Helpdefs", "ImportProfiles", "Langdefs", "Menudefs")
 _STATION_CONSTANT_NAMES = {"LAT", "LATITUDE", "LON", "LONGITUDE", "UTC", "ELEVATION"}
 _SUBSCRIPT_DIGITS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
 
@@ -149,7 +150,7 @@ def _ensure_definition_dirs(configs_dir: Path) -> None:
         (configs_dir / name).mkdir(parents=True, exist_ok=True)
 
 
-def prepare_external_configs() -> None:
+def prepare_external_configs(*, viewer_only: bool = False) -> None:
     existing_definition_files = {
         path.resolve()
         for path in (
@@ -159,24 +160,36 @@ def prepare_external_configs() -> None:
         if path.is_file()
     }
     if not getattr(sys, "frozen", False):
-        _migrate_legacy_funcdef_constants(CONFIGS_DIR, existing_definition_files)
+        if not viewer_only:
+            _migrate_legacy_funcdef_constants(CONFIGS_DIR, existing_definition_files)
         return
 
-    _migrate_formula_dirs(CONFIGS_DIR)
+    if not viewer_only:
+        _migrate_formula_dirs(CONFIGS_DIR)
     bundled_configs = Path(__file__).with_name("Configs")
     if not bundled_configs.is_dir():
         if CONFIGS_DIR.is_dir():
-            _migrate_legacy_funcdef_constants(CONFIGS_DIR, existing_definition_files)
+            if viewer_only:
+                for name in VIEWER_ONLY_CONFIG_DIRS:
+                    (CONFIGS_DIR / name).mkdir(parents=True, exist_ok=True)
+            else:
+                _migrate_legacy_funcdef_constants(CONFIGS_DIR, existing_definition_files)
             return
         raise FileNotFoundError(t("err.bundled_configs_missing", path=bundled_configs))
 
     if bundled_configs.resolve() == CONFIGS_DIR.resolve():
-        _migrate_legacy_funcdef_constants(CONFIGS_DIR, existing_definition_files)
+        if viewer_only:
+            for name in VIEWER_ONLY_CONFIG_DIRS:
+                (CONFIGS_DIR / name).mkdir(parents=True, exist_ok=True)
+        else:
+            _migrate_legacy_funcdef_constants(CONFIGS_DIR, existing_definition_files)
         return
 
     CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
     for source in bundled_configs.rglob("*"):
         relative = source.relative_to(bundled_configs)
+        if viewer_only and relative.parts[0] not in VIEWER_ONLY_CONFIG_DIRS:
+            continue
         destination = CONFIGS_DIR / relative
         if source.is_dir():
             destination.mkdir(parents=True, exist_ok=True)
@@ -191,5 +204,9 @@ def prepare_external_configs() -> None:
         elif source.parent.name in {"Langdefs", "Helpdefs"}:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, destination)
-    _migrate_legacy_funcdef_constants(CONFIGS_DIR, existing_definition_files)
-    _ensure_definition_dirs(CONFIGS_DIR)
+    if viewer_only:
+        for name in VIEWER_ONLY_CONFIG_DIRS:
+            (CONFIGS_DIR / name).mkdir(parents=True, exist_ok=True)
+    else:
+        _migrate_legacy_funcdef_constants(CONFIGS_DIR, existing_definition_files)
+        _ensure_definition_dirs(CONFIGS_DIR)
