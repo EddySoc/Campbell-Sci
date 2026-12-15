@@ -50,6 +50,13 @@
             background: #238636;
         }
 
+        .download-options {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 12px;
+        }
+
         .version {
             margin-top: 20px;
             color: #777;
@@ -65,16 +72,22 @@
         <h1>Campbell Sci Viewer</h1>
 
         <div class="subtitle">
-            Portable viewer for Campbell Scientific data files
+            Choose the version that suits you
         </div>
 
-        <a class="download-button"
-           href="https://github.com/EddySoc/Campbell-Sci/releases/download/V1.1/Campbel.Sci.Viewer.zip">
-            ⬇ Download Campbell Sci Viewer
-        </a>
+        <div class="download-options">
+            <a class="download-button"
+               href="https://github.com/EddySoc/Campbell-Sci/releases/download/V2/Campbell.Sci.Suite.V2.zip">
+                ⬇ Download Full Suite (V2)
+            </a>
+            <a class="download-button"
+               href="https://github.com/EddySoc/Campbell-Sci/releases/download/V1.0/Campbell.Sci.Viewer.Only.V1.zip">
+                ⬇ Download Viewer Only (V1)
+            </a>
+        </div>
 
         <div class="version">
-            Version V1.1 Final · Windows · Portable
+            Windows · Portable · Excel-like data viewer
         </div>
 
     </div>
