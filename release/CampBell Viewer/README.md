@@ -4,8 +4,9 @@ This folder documents an older, archived build. For the current releases, see
 [Campbell Sci Suite V2](https://github.com/EddySoc/Campbell-Sci/releases/tag/V2)
 and [Campbell Sci Viewer Only V1](https://github.com/EddySoc/Campbell-Sci/releases/tag/V1.0).
 
-A standalone Windows application for viewing and editing Campbell Scientific
-data files.
+A standalone, Excel-like Windows application for viewing, editing and
+analysing measurement CSV files from dataloggers, with a special focus on
+Campbell Scientific loggers.
 
 ## Download and start
 

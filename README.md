@@ -1,7 +1,8 @@
 # Campbell Sci Suite
 
-A standalone Windows application for viewing, editing and analysing Campbell
-Scientific data files. The full suite is released as V2; the smaller
+A standalone, Excel-like Windows application for viewing, editing and analysing
+measurement CSV files from dataloggers, with a special focus on Campbell
+Scientific loggers. The full suite is released as V2; the smaller
 **Campbell Sci Viewer Only** is released separately as V1.
 
 Screenshots below illustrate the features; some show an earlier interface.
