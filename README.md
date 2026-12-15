@@ -97,19 +97,19 @@ files beside an installed executable are preserved.
 
 Series on the same plot:
 
-![Series on the same plot](screenshots/Graph%20zelfde%20as.png)
+![Series on the same plot](screenshots/Graph%20Same%20Axis.png)
 
 Series on separate plots:
 
-![Series on separate plots](screenshots/Graph%20gesplitst.png)
+![Series on separate plots](screenshots/Graph%20Splitted.png)
 
 A chart with a secondary axis:
 
-![Chart with a secondary axis](screenshots/Graph%20herschaal.png)
+![Chart with a secondary axis](screenshots/Graph%20Rescale.png)
 
 Wind rose:
 
-![Wind rose chart](screenshots/Graph%20windroos.png)
+![Wind rose chart](screenshots/Graph%20WindRose.png)
 
 A wind rose can also show concentrations per wind direction. Put the wind
 direction first in the chart's columns and add one or more concentration
@@ -118,7 +118,7 @@ concentration for winds from that direction, as grouped bars. The columns may
 come from Data, Calc or Pivot; if the direction and the concentration are
 Pivot columns, they must use the same period.
 
-![Wind rose with concentrations](screenshots/Windroos%20vgl.png)
+![Wind rose with concentrations](screenshots/WindRose%20Compare.png)
 
 Charts that cannot be built (for example because their columns contain no
 data or were removed) are not shown; one message lists all of them.
@@ -144,7 +144,7 @@ unchanged.
 
 **Formula Editor**
 
-![Formula Editor](screenshots/Functie%20Editor.png)
+![Formula Editor](screenshots/Calculus.png)
 
 Use **Formula Editor** to add calculated columns. Refer to a measurement by
 putting its column name in square brackets, for example:
@@ -216,27 +216,27 @@ to a new file.
 
 - **Data Analysis**: select variables, statistics, correlations and distributions.
 
-  ![Data Analysis](screenshots/Modelanalyser.png)
+  ![Data Analysis](screenshots/Modelling%20Data%20Analysis.png)
 
 - **Model Builder**: build a model (linear, polynomial or your own formula) for a
   dependent variable as a function of time and other variables.
 
-  ![Model Builder](screenshots/ModelBuilder.png)
+  ![Model Builder](screenshots/Modelling%20Builder.dat.png)
 
 - **Physical Models**: Penman-Monteith, Hargreaves, water balance, Newtonian
   cooling, pressure correction and a Gaussian plume model.
 
-  ![Physical Models](screenshots/fysmodel.png)
+  ![Physical Models](screenshots/Modelling%20Physical%20Models.dat.png)
 
 - **Model Evaluation**: compare model and measurements with R², RMSE, MAE, bias
   and residual analysis.
 
-  ![Model Evaluation](screenshots/ModelEval.png)
+  ![Model Evaluation](screenshots/Modelling%20Evaluation.dat.png)
 
 - **Simulation & Prediction**: change parameters or inputs (for example +2 °C)
   and see how the model responds.
 
-  ![Simulation & Prediction](screenshots/Sim%26predict.png)
+  ![Simulation & Prediction](screenshots/Modelling%20Simulation%20%26%20Prediction.dat.png)
 
 Models can be saved and loaded with **Save model** and **Load model**
 (`Configs/Modeldefs`, `.modeldef`). All texts of the add-on are in the
