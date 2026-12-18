@@ -8,6 +8,8 @@ The viewer first looks for a chart definition matching the file code and locatio
 Use Import Profiles to adjust settings such as delimiter, timestamp column and extensions. For sequential LI-8100 .81x measurements you can also choose a sensor ID from the metadata. Use Load File to select an example and reopen the data file to apply changes. Sequential measurement blocks are supported specifically for LI-8100 .81x; arbitrary files with multiple tables are not automatically imported this way. If the first file cannot be opened, the error dialog lets you adjust import profiles and try again.
 
 ## Viewing and editing data
+Choose 1,000, 5,000 or 10,000 rows per page. The choice is saved in `.campbell_sci_viewer/pagination.def` in your home directory. Top row shows the first visible data row and updates as you scroll. Previous and Next are green when a page is available and red otherwise.
+If the controls below the table do not all fit, use the scrollbar on the right of the same row to reach the remaining controls.
 The Data tab shows measurements. For an .81x file, select all sensors or one sensor above the tabs. Double-click a cell to edit a value and use Save to store the changed data, by default under a new name. An .81x file is exported as ordinary CSV.
 Use Find column to locate a column. Right-click a column heading to set conditional colors.
 

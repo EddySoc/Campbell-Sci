@@ -2,14 +2,14 @@
 
 A standalone, Excel-like Windows application for viewing, editing and analysing
 measurement CSV files from dataloggers, with a special focus on Campbell
-Scientific loggers. The full suite is released as V2; the smaller
-**Campbell Sci Viewer Only** is released separately as V1.
+Scientific loggers. The full suite and the smaller **Campbell Sci Viewer Only**
+are released separately.
 
 Screenshots below illustrate the features; some show an earlier interface.
 
 ## Download and start
 
-1. Download [Campbell Sci Suite V2](https://github.com/EddySoc/Campbell-Sci/releases/tag/V2) and extract the ZIP.
+1. Download [Campbell Sci Suite v2.1](https://github.com/EddySoc/Campbell-Sci/releases/tag/suite-v2.1) and extract the ZIP.
 2. Run `Campbel Sci Viewer.exe`.
 
 On first start the single-file executable creates a `Configs` folder next to
@@ -18,7 +18,7 @@ overwriting existing files. Preserve your customized `Configs` folder when
 updating.
 
 For the smaller application without formulas, pivot tables or modelling,
-download [Campbell Sci Viewer Only V1](https://github.com/EddySoc/Campbell-Sci/releases/tag/V1.0).
+download [Campbell Sci Viewer Only v1.1](https://github.com/EddySoc/Campbell-Sci/releases/tag/viewer-v1.1).
 See the [Viewer Only guide](https://github.com/EddySoc/Campbell-Sci/blob/main/vieweronly/README.md)
 for its features and configuration.
 

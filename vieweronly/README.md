@@ -17,9 +17,9 @@ some buttons and tabs are not available in Viewer Only.
 
 ## Download and use
 
-Download [Campbell Sci Viewer Only V1](https://github.com/EddySoc/Campbell-Sci/releases/tag/V1.0),
+Download [Campbell Sci Viewer Only v1.1](https://github.com/EddySoc/Campbell-Sci/releases/tag/viewer-v1.1),
 extract the ZIP file, and run `Campbell Sci Viewer Only.exe`. Python and the
-full application are not required. See [Campbell Sci Suite V2](https://github.com/EddySoc/Campbell-Sci/releases/tag/V2)
+full application are not required. See [Campbell Sci Suite v2.1](https://github.com/EddySoc/Campbell-Sci/releases/tag/suite-v2.1)
 for the full version.
 
 On first start, files present in `src\Configs` at build time (excluding `.bak`
@@ -34,6 +34,8 @@ Old, unused configuration folders are not removed during an update. Chart
 definitions and import profiles can also be copied from the full application.
 The viewer has its own user settings in
 `%USERPROFILE%\.campbell_sci_viewer_only`.
+The shared rows-per-page preference is stored in
+`%USERPROFILE%\.campbell_sci_viewer\pagination.def`.
 
 ## Build from source
 

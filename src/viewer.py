@@ -39,8 +39,9 @@ from chart_format import (
 from pivots import PERIODS, calculate_pivots, load_pivots, period_start, pivot_path
 from i18n import available_languages, current_language, init_language, set_language as apply_language, t
 from settings import (
-    get_auto_scale_y, get_definition_set, get_last_dir, load_color_rules, save_color_rules,
-    set_auto_scale_y, set_definition_set, set_language, set_last_dir, update_definition_set_paths,
+    PAGE_SIZES, get_auto_scale_y, get_definition_set, get_last_dir, get_page_size, load_color_rules,
+    save_color_rules, set_auto_scale_y, set_definition_set, set_language, set_last_dir, set_page_size,
+    update_definition_set_paths,
 )
 from station_constants import (
     load_shared_macros, load_station_macros, logger_defaults_source, station_constants_path, station_defaults_path,
@@ -50,7 +51,6 @@ import logging
 import tkinter as tk
 from tkinter import colorchooser, filedialog, messagebox
 
-PAGE_SIZE = 1000
 HEADER_ROWS = 2
 LINE_COLORS = ["#1F4E78", "#C00000", "#548235", "#BF8F00", "#7030A0", "#2E75B6", "#833C00"]
 _APP_DIR = (
@@ -546,6 +546,30 @@ class ColumnSearch(ttk.Frame):
         return "break"
 
 
+class SheetControls(ttk.Frame):
+    def __init__(self, parent: tk.Misc):
+        super().__init__(parent)
+        background = ttk.Style(self).lookup("TFrame", "background") or self.winfo_toplevel().cget("background")
+        self.canvas = tk.Canvas(self, height=1, highlightthickness=0, background=background)
+        self.scrollbar = ttk.Scrollbar(self, orient="horizontal", command=self.canvas.xview)
+        self.canvas.configure(xscrollcommand=self._set_scrollbar)
+        self.canvas.pack(side="left", fill="x", expand=True)
+        self.content = ttk.Frame(self.canvas)
+        self.canvas.create_window(0, 0, anchor="nw", window=self.content)
+        self.content.bind("<Configure>", self._resize_content)
+
+    def _resize_content(self, _event: tk.Event) -> None:
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"), height=self.content.winfo_reqheight())
+
+    def _set_scrollbar(self, first: str, last: str) -> None:
+        self.scrollbar.set(first, last)
+        if float(first) > 0 or float(last) < 1:
+            if not self.scrollbar.winfo_manager():
+                self.scrollbar.pack(side="right", before=self.canvas, fill="x", padx=(4, 0))
+        elif self.scrollbar.winfo_manager():
+            self.scrollbar.pack_forget()
+
+
 _COLOR_OPERATORS = {
     "<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge,
     "=": operator.eq, "==": operator.eq, "!=": operator.ne,
@@ -843,6 +867,12 @@ class CampbellViewer:
     ):
         self.root = root
         self.viewer_only = viewer_only
+        self.page_size = get_page_size()
+        self.page_size_choice = tk.StringVar(root, value=str(self.page_size))
+        self._page_row_counts = {"data": 0, "calc": 0, "pivot": 0}
+        self._top_rows = {sheet: tk.StringVar(root, value="0") for sheet in self._page_row_counts}
+        self._pending_page_positions: dict[str, int] = {}
+        self._page_buttons: dict[str, tuple[ttk.Button, ttk.Button]] = {}
         self._tool_windows: dict[str, tk.Toplevel] = {}
         self.data = data
         self.sensor_frames = sensor_frames or {}
@@ -1019,6 +1049,13 @@ class CampbellViewer:
         style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
 
     def _build_shell(self) -> None:
+        style = ttk.Style(self.root)
+        style.configure("Page.TButton", background="#2E7D32", foreground="#FFFFFF")
+        style.map(
+            "Page.TButton",
+            background=[("disabled", "#C62828"), ("pressed", "#1B5E20"), ("active", "#388E3C")],
+            foreground=[("disabled", "#FFFFFF")],
+        )
         toolbar = ttk.Frame(self.root, style="Toolbar.TFrame", padding=(14, 10))
         toolbar.pack(fill="x")
         ttk.Button(toolbar, text=t("toolbar.open_data"), command=self._choose_another_file).pack(side="left")
@@ -1401,7 +1438,10 @@ class CampbellViewer:
         self.pivot_table = ttk.Treeview(page, show="headings", selectmode="none")
         ybar = ttk.Scrollbar(page, orient="vertical", command=self.pivot_table.yview)
         xbar = ttk.Scrollbar(page, orient="horizontal", command=self.pivot_table.xview)
-        self.pivot_table.configure(yscrollcommand=ybar.set, xscrollcommand=xbar.set)
+        self.pivot_table.configure(
+            yscrollcommand=lambda first, last: self._on_page_yscroll("pivot", ybar, first, last),
+            xscrollcommand=xbar.set,
+        )
         self.pivot_table.grid(row=1, column=0, sticky="nsew")
         ybar.grid(row=1, column=1, sticky="ns")
         xbar.grid(row=2, column=0, sticky="ew")
@@ -1435,12 +1475,12 @@ class CampbellViewer:
             "<Double-1>",
             lambda event: self._show_color_rules_for_header(event, "pivot", self.pivot_table),
         )
-        bottom = ttk.Frame(page)
-        bottom.grid(row=3, column=0, columnspan=2, sticky="ew")
+        bar = SheetControls(page)
+        bar.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        bottom = bar.content
         self.pivot_page_label = tk.StringVar()
-        ttk.Button(bottom, text=t("button.previous"), command=lambda: self._change_pivot_page(-1)).pack(side="left")
-        ttk.Label(bottom, textvariable=self.pivot_page_label).pack(side="left", padx=12)
-        ttk.Button(bottom, text=t("button.next"), command=lambda: self._change_pivot_page(1)).pack(side="left")
+        self._add_page_size_controls(bottom, self.pivot_table, "pivot")
+        self._add_page_buttons(bottom, "pivot", self.pivot_page_label, self._change_pivot_page)
         ttk.Button(bottom, text=t("color_rules.title"),
                    command=lambda: self._edit_color_rules("pivot", self.pivot_table)).pack(side="left", padx=8)
         ColumnSearch(bottom, self.pivot_table,
@@ -1450,6 +1490,7 @@ class CampbellViewer:
         self._change_pivot_period()
 
     def _change_pivot_period(self, _event: object = None) -> None:
+        self._pending_page_positions.pop("pivot", None)
         self.pivot_page = 0
         self._show_pivot_page()
 
@@ -1459,8 +1500,11 @@ class CampbellViewer:
         table.delete(*table.get_children())
         index = self.pivot_choice.current()
         if index < 0:
+            self._page_row_counts["pivot"] = 0
+            self._top_rows["pivot"].set("0")
             table.configure(columns=())
             self.pivot_page_label.set(t("pivot.empty"))
+            self._update_page_buttons("pivot", 0, 1)
             self.pivot_colors.schedule()
             return
         frame = self.pivot_frames[self.pivot_periods[index]]
@@ -1469,19 +1513,23 @@ class CampbellViewer:
         for column in columns:
             table.heading(column, text=column)
             table.column(column, width=max(120, min(220, len(str(column)) * 9)), minwidth=80, stretch=False)
-        start = self.pivot_page * PAGE_SIZE
-        end = min(len(frame), start + PAGE_SIZE)
+        start = self.pivot_page * self.page_size
+        end = min(len(frame), start + self.page_size)
+        self._page_row_counts["pivot"] = end - start
         for row in frame.iloc[start:end].itertuples(index=False, name=None):
             table.insert("", "end", values=["" if pd.isna(value) else f"{value:.6g}" if isinstance(value, float) else str(value) for value in row])
-        self.pivot_page_label.set(t("page.label", first=f"{start + 1 if end else 0:,}", last=f"{end:,}", count=f"{len(frame):,}", page=self.pivot_page + 1, pages=max(1, math.ceil(len(frame) / PAGE_SIZE))))
+        total_pages = max(1, math.ceil(len(frame) / self.page_size))
+        self.pivot_page_label.set(t("page.label", first=f"{start + 1 if end else 0:,}", last=f"{end:,}", count=f"{len(frame):,}", page=self.pivot_page + 1, pages=total_pages))
+        self._update_page_buttons("pivot", self.pivot_page, total_pages)
         self.pivot_colors.schedule()
 
     def _change_pivot_page(self, direction: int) -> None:
+        self._pending_page_positions.pop("pivot", None)
         index = self.pivot_choice.current()
         if index < 0:
             return
         count = len(self.pivot_frames[self.pivot_periods[index]])
-        self.pivot_page = max(0, min(max(0, math.ceil(count / PAGE_SIZE) - 1), self.pivot_page + direction))
+        self.pivot_page = max(0, min(max(0, math.ceil(count / self.page_size) - 1), self.pivot_page + direction))
         self._show_pivot_page()
 
     def _compute_calc(self) -> None:
@@ -1572,19 +1620,22 @@ class CampbellViewer:
         table = ttk.Treeview(page, columns=columns, show="headings", selectmode="none")
         ybar = ttk.Scrollbar(page, orient="vertical", command=table.yview)
         xbar = ttk.Scrollbar(page, orient="horizontal", command=table.xview)
-        table.configure(yscrollcommand=ybar.set, xscrollcommand=xbar.set)
+        table.configure(
+            yscrollcommand=lambda first, last: self._on_page_yscroll("calc", ybar, first, last),
+            xscrollcommand=xbar.set,
+        )
         table.grid(row=1, column=0, sticky="nsew")
         ybar.grid(row=1, column=1, sticky="ns")
         xbar.grid(row=2, column=0, sticky="ew")
         for column in columns:
             table.heading(column, text=column)
             table.column(column, width=max(120, min(220, len(column) * 9)), minwidth=80, stretch=False)
-        controls = ttk.Frame(page)
-        controls.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        bar = SheetControls(page)
+        bar.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        controls = bar.content
         self.data2_page_label = tk.StringVar()
-        ttk.Button(controls, text=t("button.previous"), command=lambda: self._change_data2_page(-1)).pack(side="left")
-        ttk.Label(controls, textvariable=self.data2_page_label).pack(side="left", padx=12)
-        ttk.Button(controls, text=t("button.next"), command=lambda: self._change_data2_page(1)).pack(side="left")
+        self._add_page_size_controls(controls, table, "calc")
+        self._add_page_buttons(controls, "calc", self.data2_page_label, self._change_data2_page)
         self.data2_table = table
         calc_color = lambda item, column: self._cell_color("calc", table, item, column)
         self.data2_selection = ReadOnlyCellSelection(
@@ -1619,8 +1670,9 @@ class CampbellViewer:
         table = self.data2_table
         self.data2_selection.set_cursor(None)
         table.delete(*table.get_children())
-        start = self.header_row_count + self.data2_page * PAGE_SIZE
-        end = min(len(self.chart_data), start + PAGE_SIZE)
+        start = self.header_row_count + self.data2_page * self.page_size
+        end = min(len(self.chart_data), start + self.page_size)
+        self._page_row_counts["calc"] = max(0, end - start)
         frame = self.chart_data.iloc[start:end][self.data2_columns]
         for row in frame.itertuples(index=False, name=None):
             values = []
@@ -1630,22 +1682,25 @@ class CampbellViewer:
                 values.append(value)
             table.insert("", "end", values=values)
         count = len(self.chart_data) - self.header_row_count
-        total_pages = max(1, math.ceil(count / PAGE_SIZE))
+        total_pages = max(1, math.ceil(count / self.page_size))
         self.data2_page_label.set(t(
             "page.label", first=f"{start - self.header_row_count + 1:,}", last=f"{end - self.header_row_count:,}",
             count=f"{count:,}", page=self.data2_page + 1, pages=total_pages,
         ))
+        self._update_page_buttons("calc", self.data2_page, total_pages)
         errors = " | " + t("calc.errors", count=len(self.formula_errors), errors="; ".join(self.formula_errors)) if self.formula_errors else ""
         self.data2_info.set(t("calc.info", count=len(self.calc_columns), errors=errors))
         self.data2_colors.schedule()
 
     def _change_data2_page(self, direction: int) -> None:
+        self._pending_page_positions.pop("calc", None)
         count = len(self.chart_data) - self.header_row_count
-        total_pages = max(1, math.ceil(count / PAGE_SIZE))
+        total_pages = max(1, math.ceil(count / self.page_size))
         self.data2_page = max(0, min(total_pages - 1, self.data2_page + direction))
         self._show_data2_page()
 
     def _clear_tabs(self) -> None:
+        self._pending_page_positions.clear()
         for tab in self.notebook.tabs():
             self.notebook.forget(tab)
             self.root.nametowidget(tab).destroy()
@@ -1699,7 +1754,9 @@ class CampbellViewer:
         ybar = ttk.Scrollbar(page, orient="vertical", command=lambda *args: self._scroll_table(table, "y", *args))
         xbar = ttk.Scrollbar(page, orient="horizontal", command=lambda *args: self._scroll_table(table, "x", *args))
         table.configure(
-            yscrollcommand=lambda first, last: (ybar.set(first, last), self._place_cursor()),
+            yscrollcommand=lambda first, last: (
+                self._on_page_yscroll("data", ybar, first, last), self._place_cursor()
+            ),
             xscrollcommand=lambda first, last: (self._on_table_xscroll(xbar, frozen_table, first, last), self._place_cursor()),
         )
         frozen_table.grid(row=0, column=0, sticky="ew")
@@ -1716,12 +1773,12 @@ class CampbellViewer:
             frozen_table.insert("", "end", values=values)
         frozen_table.bind("<B1-Motion>", lambda _event: self._sync_frozen_widths(frozen_table, table))
         frozen_table.bind("<ButtonRelease-1>", lambda _event: self._sync_frozen_widths(frozen_table, table))
-        controls = ttk.Frame(page)
-        controls.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        bar = SheetControls(page)
+        bar.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        controls = bar.content
         self.page_label = tk.StringVar()
-        ttk.Button(controls, text=t("button.previous"), command=lambda: self._change_page(-1)).pack(side="left")
-        ttk.Label(controls, textvariable=self.page_label).pack(side="left", padx=12)
-        ttk.Button(controls, text=t("button.next"), command=lambda: self._change_page(1)).pack(side="left")
+        self._add_page_size_controls(controls, table, "data")
+        self._add_page_buttons(controls, "data", self.page_label, self._change_page)
         ttk.Button(controls, text=t("button.save"), command=self._save_data).pack(side="right")
         ttk.Button(controls, text=t("color_rules.title"),
                    command=lambda: self._edit_color_rules("data", table)).pack(side="left", padx=8)
@@ -1750,6 +1807,84 @@ class CampbellViewer:
             self._place_cursor,
         )
         self._show_page()
+
+    def _add_page_size_controls(self, controls: ttk.Frame, table: ttk.Treeview, sheet: str) -> None:
+        ttk.Label(controls, text=t("page.size")).pack(side="left")
+        choice = ttk.Combobox(
+            controls, textvariable=self.page_size_choice, values=PAGE_SIZES, state="readonly", width=8,
+        )
+        choice.pack(side="left", padx=(6, 18))
+        choice.bind("<<ComboboxSelected>>", self._change_page_size)
+        ttk.Label(controls, text=t("page.top_row")).pack(side="left")
+        ttk.Label(controls, textvariable=self._top_rows[sheet]).pack(side="left", padx=6)
+        table.bind("<Map>", lambda _event: table.after_idle(
+            lambda: self._restore_page_position(sheet, table)
+        ), add="+")
+
+    def _add_page_buttons(
+        self, controls: ttk.Frame, sheet: str, label: tk.StringVar, change: Callable[[int], None],
+    ) -> None:
+        previous = ttk.Button(controls, text=t("button.previous"), style="Page.TButton", command=lambda: change(-1))
+        previous.pack(side="left")
+        ttk.Label(controls, textvariable=label).pack(side="left", padx=12)
+        next_button = ttk.Button(controls, text=t("button.next"), style="Page.TButton", command=lambda: change(1))
+        next_button.pack(side="left")
+        self._page_buttons[sheet] = (previous, next_button)
+
+    def _update_page_buttons(self, sheet: str, page: int, total_pages: int) -> None:
+        previous, next_button = self._page_buttons[sheet]
+        previous.state(["!disabled"] if page > 0 else ["disabled"])
+        next_button.state(["!disabled"] if page + 1 < total_pages else ["disabled"])
+
+    def _on_page_yscroll(self, sheet: str, scrollbar: ttk.Scrollbar, first: str, last: str) -> None:
+        scrollbar.set(first, last)
+        if sheet in self._pending_page_positions:
+            return
+        count = self._page_row_counts[sheet]
+        page = {"data": self.page, "calc": self.data2_page, "pivot": self.pivot_page}[sheet]
+        row = page * self.page_size + round(float(first) * count) + 1 if count else 0
+        self._top_rows[sheet].set(f"{row:,}")
+
+    def _change_page_size(self, _event: object = None) -> None:
+        size = int(self.page_size_choice.get())
+        if size == self.page_size:
+            return
+        try:
+            set_page_size(size)
+        except (OSError, ValueError) as exc:
+            self.page_size_choice.set(str(self.page_size))
+            messagebox.showerror(t("page.size"), t("page.save_error", error=exc), parent=self.root)
+            return
+        self._finish_cell_edit(save=True)
+        sheets = [("data", self.table, "page", self._show_page)]
+        if not self.viewer_only:
+            sheets.extend([
+                ("calc", self.data2_table, "data2_page", self._show_data2_page),
+                ("pivot", self.pivot_table, "pivot_page", self._show_pivot_page),
+            ])
+        positions = {}
+        for sheet, table, page_attr, _show in sheets:
+            positions[sheet] = self._pending_page_positions.get(
+                sheet, getattr(self, page_attr) * self.page_size
+                + round(table.yview()[0] * self._page_row_counts[sheet])
+            )
+        self.page_size = size
+        for sheet, table, page_attr, show in sheets:
+            position = positions[sheet]
+            setattr(self, page_attr, position // size)
+            show()
+            self._pending_page_positions[sheet] = position
+            self._restore_page_position(sheet, table)
+
+    def _restore_page_position(self, sheet: str, table: ttk.Treeview) -> None:
+        if sheet not in self._pending_page_positions or not table.winfo_ismapped():
+            return
+        position = self._pending_page_positions.pop(sheet)
+        count = self._page_row_counts[sheet]
+        if count:
+            table.see(table.get_children()[position % self.page_size])
+            table.update_idletasks()
+            table.yview_moveto((position % self.page_size) / count)
 
     @staticmethod
     def _visible_table_item(table: ttk.Treeview) -> str:
@@ -1790,16 +1925,16 @@ class CampbellViewer:
             return None
         if sheet == "data":
             frame = self.data
-            row = self.header_row_count + self.page * PAGE_SIZE + table.index(item)
+            row = self.header_row_count + self.page * self.page_size + table.index(item)
         elif sheet == "calc":
             frame = self.chart_data
-            row = self.header_row_count + self.data2_page * PAGE_SIZE + table.index(item)
+            row = self.header_row_count + self.data2_page * self.page_size + table.index(item)
         else:
             index = self.pivot_choice.current()
             if index < 0:
                 return None
             frame = self.pivot_frames[self.pivot_periods[index]]
-            row = self.pivot_page * PAGE_SIZE + table.index(item)
+            row = self.pivot_page * self.page_size + table.index(item)
         return _conditional_color(frame.iloc[row][column], rule)
 
     def _edit_color_rules(self, sheet: str, table: ttk.Treeview, column: str | None = None) -> None:
@@ -1961,7 +2096,7 @@ class CampbellViewer:
 
 
     def _row_position(self, item: str) -> int:
-        return self.header_row_count + self.page * PAGE_SIZE + self.table.index(item)
+        return self.header_row_count + self.page * self.page_size + self.table.index(item)
 
 
     def _begin_cell_edit(self, event: tk.Event) -> str:
@@ -2078,7 +2213,7 @@ class CampbellViewer:
             return
         row1, row2, col1, col2 = bounds
         children = self.table.get_children()
-        first = self.header_row_count + self.page * PAGE_SIZE
+        first = self.header_row_count + self.page * self.page_size
         self.data.iloc[first + row1 : first + row2 + 1, col1 : col2 + 1] = float("nan")
         for item in children[row1 : row2 + 1]:
             for col in range(col1, col2 + 1):
@@ -2293,21 +2428,24 @@ class CampbellViewer:
         self._set_cursor(None)
         self.table.delete(*self.table.get_children())
         measurement_count = len(self.data) - self.header_row_count
-        start = self.header_row_count + self.page * PAGE_SIZE
-        end = min(len(self.data), start + PAGE_SIZE)
+        start = self.header_row_count + self.page * self.page_size
+        end = min(len(self.data), start + self.page_size)
+        self._page_row_counts["data"] = max(0, end - start)
         for row in self.data.iloc[start:end].itertuples(index=False, name=None):
             values = ["" if pd.isna(value) else str(value) for value in row]
             self.table.insert("", "end", values=values)
-        total_pages = max(1, math.ceil(measurement_count / PAGE_SIZE))
+        total_pages = max(1, math.ceil(measurement_count / self.page_size))
         self.page_label.set(t(
             "page.label", first=f"{start - self.header_row_count + 1:,}", last=f"{end - self.header_row_count:,}",
             count=f"{measurement_count:,}", page=self.page + 1, pages=total_pages,
         ))
+        self._update_page_buttons("data", self.page, total_pages)
         self.data_colors.schedule()
 
     def _change_page(self, direction: int) -> None:
+        self._pending_page_positions.pop("data", None)
         measurement_count = len(self.data) - self.header_row_count
-        total_pages = max(1, math.ceil(measurement_count / PAGE_SIZE))
+        total_pages = max(1, math.ceil(measurement_count / self.page_size))
         self.page = max(0, min(total_pages - 1, self.page + direction))
         self._show_page()
 
@@ -2483,14 +2621,15 @@ class CampbellViewer:
         self._chart_origin_tab = str(canvas.get_tk_widget().master)
         row_index, column = target
         if column in self.pivot_columns:
+            self._pending_page_positions.pop("pivot", None)
             period = self.pivot_columns[column]
             frame = self.pivot_frames[period]
             position = int(frame.index.get_indexer([row_index])[0])
             self.pivot_choice.current(self.pivot_periods.index(period))
-            self.pivot_page = position // PAGE_SIZE
+            self.pivot_page = position // self.page_size
             self._show_pivot_page()
             self.notebook.select(self.notebook.tabs()[2])
-            item = self.pivot_table.get_children()[position % PAGE_SIZE]
+            item = self.pivot_table.get_children()[position % self.page_size]
             self.pivot_selection.set_cursor(item, f"#{list(frame.columns).index(column) + 1}")
             self.pivot_table.see(item)
             self.pivot_table.focus_set()
@@ -2503,18 +2642,20 @@ class CampbellViewer:
         if measurement_position < 0:
             return
         if column not in self.data.columns:
-            self.data2_page = measurement_position // PAGE_SIZE
+            self._pending_page_positions.pop("calc", None)
+            self.data2_page = measurement_position // self.page_size
             self._show_data2_page()
             self.notebook.select(self.notebook.tabs()[1])
-            item = self.data2_table.get_children()[measurement_position % PAGE_SIZE]
+            item = self.data2_table.get_children()[measurement_position % self.page_size]
             self.data2_selection.set_cursor(item, f"#{self.data2_columns.index(column) + 1}") if column in self.data2_columns else self.data2_selection.set_cursor(item, "#1")
             self.data2_table.see(item)
             self.data2_table.focus_set()
             return
-        self.page = measurement_position // PAGE_SIZE
+        self._pending_page_positions.pop("data", None)
+        self.page = measurement_position // self.page_size
         self._show_page()
         self.notebook.select(self.notebook.tabs()[0])
-        item = self.table.get_children()[measurement_position % PAGE_SIZE]
+        item = self.table.get_children()[measurement_position % self.page_size]
         column_index = list(self.data.columns).index(column)
         self._center_on_cell(item, column_index)
         self._set_cursor(item, f"#{column_index + 1}")

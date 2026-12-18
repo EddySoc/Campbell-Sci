@@ -298,7 +298,7 @@ class ConditionalColorTests(unittest.TestCase):
                     root.update()
                     self.assertEqual(app._cell_color("data", app.table, item, "#2"), "#0066cc")
                     self.assertEqual(app._cell_labels[0].cget("foreground"), "#0066cc")
-                    with patch.object(viewer, "PAGE_SIZE", 2):
+                    with patch.object(app, "page_size", 2):
                         app._show_page()
                         app._change_page(1)
                         root.update()

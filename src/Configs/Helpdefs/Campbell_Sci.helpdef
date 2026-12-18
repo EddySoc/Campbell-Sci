@@ -35,6 +35,8 @@ Selecteer meerdere Pivot-kolommen met Shift of Ctrl om ze samen te verwijderen. 
 Pivot-kolommen zijn beschikbaar in de Chart Editor. Meetreeksen en Pivot-reeksen kunnen in één tijdgrafiek worden getoond, ieder met hun eigen tijdstippen. In een scattergrafiek worden alleen exact overeenkomende tijdstippen gecombineerd. Definities staan in Configs/Pivotdefs en Pivot-formules in Configs/PivotFormuladefs.
 
 ## Data aanpassen en opslaan
+Kies bij Rijen per pagina 1.000, 5.000 of 10.000 rijen voor Data, Calc en Pivot. De keuze wordt voor volgende sessies bewaard in `.campbell_sci_viewer/pagination.def` in je gebruikersmap. Bovenste rij toont het nummer van de bovenste zichtbare meetrij en beweegt mee bij het scrollen. Vorige en Volgende zijn groen als een pagina beschikbaar is en anders rood.
+Als de bediening onder de tabel niet volledig past, kun je met de schuifbalk rechts op dezelfde regel naar de overige knoppen schuiven.
 Dubbelklik op een cel in de Data-tab om de waarde te wijzigen. Gebruik Opslaan om de gewijzigde data te bewaren; standaard wordt een nieuwe bestandsnaam voorgesteld. Kies een andere naam om het oorspronkelijke bestand te behouden. Bij een .81x-bestand wordt de huidige datasheet als CSV geëxporteerd.
 Er kunnen ook meerdere waarden worden aangeduid om te resetten.
 Vul bij Kolom zoeken de volledige kolomtitel in en druk op Enter of Ga naar. De tabel schuift naar de kolom; bestaat die niet, dan verschijnt een melding. Dit werkt in Data, Calc en de geselecteerde Pivot-periode en is niet hoofdlettergevoelig.

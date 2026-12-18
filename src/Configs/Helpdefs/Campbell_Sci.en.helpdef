@@ -35,6 +35,8 @@ Select multiple Pivot columns with Shift or Ctrl to remove them together. The ne
 Pivot columns are available in Chart Editor. Measurements and Pivot series can share a time chart while each keeps its own timestamps. Scatter charts combine only exactly matching timestamps. Definitions are stored in Configs/Pivotdefs and Pivot formulas in Configs/PivotFormuladefs.
 
 ## Editing and saving data
+Choose 1,000, 5,000 or 10,000 rows per page for Data, Calc and Pivot. The choice is saved for future sessions in `.campbell_sci_viewer/pagination.def` in your home directory. Top row shows the first visible data row and updates as you scroll. Previous and Next are green when a page is available and red otherwise.
+If the controls below the table do not all fit, use the scrollbar on the right of the same row to reach the remaining controls.
 Double-click a cell in the Data tab, or press Enter, F2 or just start typing, to change the value. Enter confirms and moves the cursor to the cell below. Select several cells with the mouse (click and drag) or with Shift plus click or the arrow keys; the selected cells are highlighted. Delete clears the selection. Use Save to store the modified data; a new filename is suggested by default. Choose a different name to preserve the original file. An .81x file is exported as the current sheet in CSV format.
 The Calc tab supports the same selection and Ctrl+C to copy, but is read-only.
 Enter the full column title in Find column and press Enter or Go to. The table scrolls to the column, or displays a message if it does not exist. This works in Data, Calc and the selected Pivot period; matching is case-insensitive.

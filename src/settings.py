@@ -8,6 +8,8 @@ import tempfile
 
 _SETTINGS_FILE = Path.home() / ".campbell_sci_viewer" / "settings.json"
 _COLOR_RULES_FILE = Path.home() / ".campbell_sci_viewer" / "color_rules.json"
+_PAGINATION_FILE = Path.home() / ".campbell_sci_viewer" / "pagination.def"
+PAGE_SIZES = (1000, 5000, 10000)
 
 
 def _load() -> dict:
@@ -73,18 +75,38 @@ def get_definition_set(logger: str) -> str | None:
     return _definition_settings().get("definition_sets", {}).get(logger.upper())
 
 
-def _save_definition_settings(data: dict) -> None:
-    _SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+def _save_json_file(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary: str | None = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=_SETTINGS_FILE.parent,
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
                                          delete=False) as handle:
             temporary = handle.name
             json.dump(data, handle, ensure_ascii=False, indent=2)
-        os.replace(temporary, _SETTINGS_FILE)
+        os.replace(temporary, path)
     finally:
         if temporary is not None and os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def _save_definition_settings(data: dict) -> None:
+    _save_json_file(_SETTINGS_FILE, data)
+
+
+def get_page_size() -> int:
+    try:
+        data = json.loads(_PAGINATION_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return PAGE_SIZES[0]
+    if not isinstance(data, dict) or type(data.get("page_size")) is not int or data["page_size"] not in PAGE_SIZES:
+        raise ValueError(f"Invalid page size in {_PAGINATION_FILE}")
+    return data["page_size"]
+
+
+def set_page_size(size: int) -> None:
+    if type(size) is not int or size not in PAGE_SIZES:
+        raise ValueError(f"Invalid page size: {size}")
+    _save_json_file(_PAGINATION_FILE, {"page_size": size})
 
 
 def set_definition_set(logger: str, path: Path | None) -> None:
